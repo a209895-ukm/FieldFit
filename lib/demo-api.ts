@@ -10,6 +10,10 @@ import {
   integrityFlags,
 } from "./assessment.ts";
 import { QUESTIONS as GENERAL_QUESTIONS } from "./question-bank.ts";
+import { dayKey } from "./date-range.ts";
+
+/** Calendar date in Malaysia time for CSV export, e.g. 2026-12-09. */
+const malaysiaDate = (iso?: string | null) => (iso && !Number.isNaN(Date.parse(iso)) ? dayKey(Date.parse(iso)) : "");
 import { CLIENT_QUESTIONS } from "./client-bank.ts";
 import {
   BLUEPRINTS,
@@ -557,6 +561,8 @@ export function createDemoTransport(
             "Hiring manager",
             "Language",
             "Status",
+            "Invited",
+            "Submitted",
             ...CAPS,
             "Weighted score",
             "Integrity flags",
@@ -566,7 +572,10 @@ export function createDemoTransport(
             "Decision",
             "Reason",
           ],
-          ...activeCandidates.filter(visible).map((c) => [
+          ...activeCandidates
+            .filter(visible)
+            .filter((c) => !Array.isArray(input.ids) || input.ids.includes(c.id))
+            .map((c) => [
             c.name,
             c.email,
             c.kind,
@@ -575,6 +584,8 @@ export function createDemoTransport(
             c.managerName ?? "",
             LANGS[c.language as keyof typeof LANGS],
             c.status,
+            malaysiaDate(c.created),
+            malaysiaDate(c.submitted),
             ...(c.scores.length ? c.scores : Array(6).fill("")),
             c.scores.length ? Math.round(weightedScore(c.scores, c.level)) : "",
             (c.flags ?? []).map((f: any) => `${f.id} ${f.severity}`).join("; "),

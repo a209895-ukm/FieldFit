@@ -1,6 +1,6 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
-import { CalendarPlus, CheckCircle2, RotateCcw, Download, GitCompare, Plus, Search, Trash2, X } from "lucide-react";
+import { ArrowDown, ArrowUp, CalendarPlus, CalendarRange, Check, CheckCircle2, ChevronDown, RotateCcw, Download, GitCompare, Plus, Search, Trash2, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import {
@@ -15,6 +15,7 @@ import { hasAvailability } from "@/lib/journey";
 import { BLUEPRINTS, JOB_ROLES, LEVELS, WEIGHTS, weightedScore } from "@/lib/client-config";
 import { stage, StageBadge } from "./dashboard";
 import { useJourney } from "./journey-state";
+import { ALL_DATES, RANGE_PRESETS, dayKey, inRange, rangeFileSuffix, rangeLabel, rangeShortLabel, resolveRange, type DateRange } from "@/lib/date-range";
 import { api } from "./panels";
 
 /* ------------------------------------------------------------------ Candidates */
@@ -27,21 +28,29 @@ export function CandidatesPage({ candidates, onOpen, selected, setSelected, onCo
   const [status, setStatus] = useState("All");
   const [role, setRole] = useState("all");
   const [kind, setKind] = useState<"candidate" | "employee">("candidate");
+  const [range, setRange] = useState<DateRange>(ALL_DATES);
+  const [oldestFirst, setOldestFirst] = useState(false);
   const rows = useMemo(
     () =>
       candidates
         .filter((c: any) => (kind === "employee" ? c.kind === "employee" : c.kind !== "employee"))
         .map((c: any) => ({ ...c, _stage: c.kind === "employee" ? c.status : stage(c, journey) }))
-        .sort((a: any, b: any) => Date.parse(b.created ?? 0) - Date.parse(a.created ?? 0)),
-    [candidates, journey, kind],
+        .sort((a: any, b: any) => {
+          const diff = (Date.parse(b.created ?? 0) || 0) - (Date.parse(a.created ?? 0) || 0);
+          return oldestFirst ? -diff : diff;
+        }),
+    [candidates, journey, kind, oldestFirst],
   );
-  const shown = rows.filter(
+  const dated = rows.filter((c: any) => inRange(c.created, range));
+  const shown = dated.filter(
     (c: any) =>
       (status === "All" || c._stage === status) &&
       (role === "all" || c.role === role) &&
       (c.name + " " + c.email).toLowerCase().includes(query.toLowerCase()),
   );
-  const counts = STAGES.map((s) => [s, rows.filter((c: any) => c._stage === s).length] as const).filter(([, n]) => n > 0);
+  const counts = STAGES.map((s) => [s, dated.filter((c: any) => c._stage === s).length] as const).filter(([, n]) => n > 0);
+  const ranged = range.preset !== "all";
+
   const toggle = (id: string, on: boolean) =>
     setSelected(on ? [...selected, id] : selected.filter((x: string) => x !== id));
   return (
@@ -52,7 +61,7 @@ export function CandidatesPage({ candidates, onOpen, selected, setSelected, onCo
           <input placeholder="Search name or email" value={query} onChange={(e) => setQuery(e.target.value)} />
         </label>
         <select className="qb-select" value={status} onChange={(e) => setStatus(e.target.value)} aria-label="Status">
-          <option value="All">All statuses ({rows.length})</option>
+          <option value="All">All statuses ({dated.length})</option>
           {counts.map(([s, n]) => (
             <option key={s} value={s}>{s} ({n})</option>
           ))}
@@ -63,6 +72,7 @@ export function CandidatesPage({ candidates, onOpen, selected, setSelected, onCo
             <option key={r.id} value={r.id}>{r.title.split(" (")[0]}</option>
           ))}
         </select>
+        <DateRangePicker value={range} onChange={setRange} />
         <div className="seg" role="tablist">
           <button className={kind === "candidate" ? "on" : ""} onClick={() => { setKind("candidate"); setSelected([]); }}>Candidates</button>
           <button className={kind === "employee" ? "on" : ""} onClick={() => { setKind("employee"); setSelected([]); }}>Benchmark staff</button>
@@ -71,8 +81,10 @@ export function CandidatesPage({ candidates, onOpen, selected, setSelected, onCo
           <Button variant="outline" disabled={selected.length < 2} onClick={onCompare}>
             <GitCompare size={15} /> Compare{selected.length ? ` (${selected.length})` : ""}
           </Button>
-          <Button variant="outline" disabled={busy || !rows.length} onClick={onExport}>
-            <Download size={15} /> Export
+          <Button variant="outline" disabled={busy || !shown.length}
+            title={shown.length < rows.length ? `Exports the ${shown.length} people shown` : "Exports everyone in this list"}
+            onClick={() => onExport(shown.map((c: any) => c.id), rangeFileSuffix(range))}>
+            <Download size={15} /> Export{shown.length < rows.length ? ` (${shown.length})` : ""}
           </Button>
         </div>
       </div>
@@ -85,7 +97,10 @@ export function CandidatesPage({ candidates, onOpen, selected, setSelected, onCo
           <span>Score</span>
           <span>Status</span>
           <span>Language</span>
-          <span>Invited</span>
+          <button className="cp-sort" onClick={() => setOldestFirst(!oldestFirst)}
+            aria-label={oldestFirst ? "Invited date, oldest first. Show newest first" : "Invited date, newest first. Show oldest first"}>
+            Invited {oldestFirst ? <ArrowUp size={12} /> : <ArrowDown size={12} />}
+          </button>
         </div>
         {shown.map((c: any) => (
           <div key={c.id} className={"cp-row" + (selected.includes(c.id) ? " sel" : "")} onClick={() => onOpen(c.id)} role="button" tabIndex={0} onKeyDown={(e) => e.key === "Enter" && onOpen(c.id)}>
@@ -109,17 +124,119 @@ export function CandidatesPage({ candidates, onOpen, selected, setSelected, onCo
             </span>
             <span><StageBadge value={c._stage} /></span>
             <span className="muted">{LANGS[c.language as keyof typeof LANGS] ?? "—"}</span>
-            <span className="muted">{c.created ? new Date(c.created).toLocaleDateString("en-MY", { day: "numeric", month: "short" }) : "—"}</span>
+            <span className="muted" title={c.created ? new Date(c.created).toLocaleString("en-MY", { timeZone: "Asia/Kuala_Lumpur" }) : undefined}>
+              {c.created ? new Date(c.created).toLocaleDateString("en-MY", { day: "numeric", month: "short", timeZone: "Asia/Kuala_Lumpur", ...(ranged || oldestFirst ? { year: "2-digit" } : {}) }) : "—"}
+            </span>
           </div>
         ))}
-        {!shown.length && <p className="qb-empty">{rows.length ? "No one matches these filters." : "No candidates yet."}</p>}
+        {!shown.length && <p className="qb-empty">{rows.length ? (ranged && !dated.length ? `No one was invited ${range.preset === "custom" ? "in " + rangeLabel(range) : "in this period"}.` : "No one matches these filters.") : "No candidates yet."}</p>}
       </div>
       <div className="qb-foot">
-        <span>{shown.length} of {rows.length}</span>
+        <span>{shown.length} of {rows.length}{ranged ? ` · invited ${rangeLabel(range)}` : ""}</span>
         {selected.length > 0 && (
           <button className="text-link" onClick={() => setSelected([])}>Clear selection</button>
         )}
       </div>
+    </div>
+  );
+}
+
+/* ---------------------------------------------------------- Date-range picker */
+
+function DateRangePicker({ value, onChange }: { value: DateRange; onChange: (r: DateRange) => void }) {
+  const [open, setOpen] = useState(false);
+  const [custom, setCustom] = useState(false);
+  const [from, setFrom] = useState("");
+  const [to, setTo] = useState("");
+  const box = useRef<HTMLDivElement>(null);
+  const fromInput = useRef<HTMLInputElement>(null);
+  const today = dayKey(Date.now());
+  const ranged = value.preset !== "all";
+
+  useEffect(() => {
+    if (!open) return;
+    const away = (e: PointerEvent) => !box.current?.contains(e.target as Node) && setOpen(false);
+    const esc = (e: KeyboardEvent) => e.key === "Escape" && setOpen(false);
+    document.addEventListener("pointerdown", away);
+    document.addEventListener("keydown", esc);
+    return () => {
+      document.removeEventListener("pointerdown", away);
+      document.removeEventListener("keydown", esc);
+    };
+  }, [open]);
+  useEffect(() => {
+    if (custom && open) fromInput.current?.focus();
+  }, [custom, open]);
+
+  const toggle = () => {
+    if (!open) setCustom(value.preset === "custom");
+    setOpen(!open);
+  };
+  const showCustom = () => {
+    // Start from the current range, or the last 30 days.
+    const r = value.preset === "all" ? resolveRange({ preset: "30d", from: "", to: "" }) : resolveRange(value);
+    setFrom(r.from);
+    setTo(r.to || today);
+    setCustom(true);
+  };
+  const pick = (preset: DateRange["preset"]) => {
+    onChange({ preset, from: "", to: "" });
+    setOpen(false);
+  };
+  const apply = () => {
+    onChange({ preset: "custom", from, to });
+    setOpen(false);
+  };
+
+  return (
+    <div className="drp" ref={box}>
+      <div className={"cp-range" + (ranged ? " on" : "")}>
+        <button type="button" className="drp-trigger" onClick={toggle} aria-haspopup="dialog" aria-expanded={open}
+          aria-label={"Invited date: " + rangeLabel(value)}>
+          <CalendarRange size={15} />
+          <span>{rangeShortLabel(value)}</span>
+          <ChevronDown size={14} />
+        </button>
+        {ranged && (
+          <button type="button" className="cp-range-clear" aria-label="Clear dates" title="Clear dates"
+            onClick={() => { onChange(ALL_DATES); setOpen(false); }}>
+            <X size={13} />
+          </button>
+        )}
+      </div>
+      {open && (
+        <div className="drp-pop" role="dialog" aria-label="Filter by invited date">
+          <p className="drp-title">Invited date</p>
+          <div className="drp-presets">
+            {RANGE_PRESETS.filter((p) => p.id !== "custom").map((p) => (
+              <button key={p.id} type="button" className={!custom && value.preset === p.id ? "on" : ""} onClick={() => pick(p.id)}>
+                {p.label}
+                {!custom && value.preset === p.id && <Check size={14} />}
+              </button>
+            ))}
+            <button type="button" className={custom ? "on" : ""} onClick={showCustom}>
+              Custom range
+              {custom && <Check size={14} />}
+            </button>
+          </div>
+          {custom && (
+            <form className="drp-custom" onSubmit={(e) => { e.preventDefault(); apply(); }}>
+              <label>
+                <span>From</span>
+                <input ref={fromInput} type="date" value={from} max={to || today} onChange={(e) => setFrom(e.target.value)} />
+              </label>
+              <label>
+                <span>To</span>
+                <input type="date" value={to} min={from || undefined} max={today} onChange={(e) => setTo(e.target.value)} />
+              </label>
+              <div className="drp-actions">
+                <Button type="button" variant="outline" size="sm" onClick={() => setOpen(false)}>Cancel</Button>
+                <Button type="submit" size="sm" disabled={!from && !to}>Apply</Button>
+              </div>
+            </form>
+          )}
+        </div>
+      )}
     </div>
   );
 }

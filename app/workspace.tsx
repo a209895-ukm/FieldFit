@@ -317,7 +317,7 @@ export default function Workspace() {
       setBusy(false);
     }
   }
-  async function exportCsv() {
+  async function exportCsv(ids?: string[], suffix = "") {
     setBusy(true);
     try {
       const sample = mode === "sample";
@@ -337,7 +337,7 @@ export default function Workspace() {
             "Reason",
             "Data source",
           ],
-          ...samples.map((c) => [
+          ...samples.filter((c) => !ids || ids.includes(c.id)).map((c) => [
             c.name,
             c.email,
             "candidate",
@@ -366,7 +366,7 @@ export default function Workspace() {
         const r = await apiFetch("/api/export", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: "{}",
+          body: JSON.stringify(ids ? { ids } : {}),
         });
         if (!r.ok) throw Error(((await r.json()) as any).error);
         file = await r.blob();
@@ -375,8 +375,8 @@ export default function Workspace() {
       const a = document.createElement("a");
       a.href = url;
       a.download = sample
-        ? "fieldfit-sample-candidates.csv"
-        : "fieldfit-candidates.csv";
+        ? `fieldfit-sample-candidates${suffix}.csv`
+        : `fieldfit-candidates${suffix}.csv`;
       a.hidden = true;
       document.body.appendChild(a);
       try {

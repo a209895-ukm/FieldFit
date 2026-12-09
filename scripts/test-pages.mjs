@@ -156,6 +156,12 @@ const csv = await exported.text();
 assert.match(csv, /Demo Candidate/);
 assert.match(csv, /Listening \/30/);
 assert.match(csv, /Voice/);
+assert.match(csv.split("\r\n")[0], /"Invited","Submitted"/);
+assert.match(csv.split("\r\n")[1], /,"?\d{4}-\d{2}-\d{2}"?,/, "invited date exported");
+const none = await (await post("export", { ids: ["no-such-id"] })).text();
+assert.equal(none.trim().split("\r\n").length, 1, "filtered export: header only");
+const one = await (await post("export", { ids: [candidate.id] })).text();
+assert.equal(one.trim().split("\r\n").length, 2, "filtered export: one row");
 const otherBrowser = createDemoTransport({
   getItem: () => null,
   setItem: () => {},
