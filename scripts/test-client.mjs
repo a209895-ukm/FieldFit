@@ -3,7 +3,8 @@
 import assert from "node:assert/strict";
 import { createDemoTransport } from "../lib/demo-api.ts";
 import { CLIENT_QUESTIONS } from "../lib/client-bank.ts";
-import { questionsFromRows } from "../lib/bank-import.ts";
+import { questionsFromRows, questionsFromSheets, roleFromSheet } from "../lib/bank-import.ts";
+import { chooseQuestions } from "../lib/assessment.ts";
 import { integrityFlags, scoreAnswers } from "../lib/assessment.ts";
 
 const memory = new Map();
@@ -80,13 +81,15 @@ assert.equal(
 );
 assert.ok((await workspace()).users.some((u) => u.email === "new@company.example"));
 
-// Tab switches: two warnings, the third submits automatically.
+// Tab switches: three warnings, the fourth locks and submits automatically.
 const path = "assessment/" + dsr;
 await post(path + "/start", { language: "ms", consent: true });
-assert.equal((await (await post(path + "/event", {})).json()).status, "In progress");
-assert.equal((await (await post(path + "/event", {})).json()).status, "In progress");
-const third = await (await post(path + "/event", {})).json();
-assert.equal(third.status, "Completed");
+for (let n = 1; n <= 3; n++) {
+  const r = await (await post(path + "/event", {})).json();
+  assert.deepEqual([r.status, r.switches, r.max], ["In progress", n, 3]);
+}
+const fourth = await (await post(path + "/event", {})).json();
+assert.equal(fourth.status, "Completed");
 as = "hr@company.example";
 w = await workspace();
 assert.equal(w.candidates.find((c) => c.role === "dsr").autoSubmitted, "tab switches");
@@ -147,6 +150,32 @@ assert.equal(imported.questions[0].id, "TRB-PS-J1");
 assert.equal(imported.questions[0].options.en.length, 2);
 assert.equal(imported.questions[1].format, "open");
 assert.equal(imported.skipped.length, 1);
+
+// Question pools file: one sheet per job role; each question is tagged with its role.
+assert.deepEqual(
+  ["Merchandiser", "Sales Rep (GT)", "Sales Exec (GT)", "Roving Team Sup (MT)", "Asst Sales Mgr (GT)", "Sales Manager (GT)", "Read me"].map(roleFromSheet),
+  ["me", "dsr", "se", "rts", "asm", "sm", null],
+);
+const HEAD = ["Item ID (auto)", "Capability", "Job level", "Format", "Scenario (what happens)", "Question to the candidate", "Option A", "Score A", "Option B", "Score B", "Option C", "Score C", "Option D", "Score D", "Open-ended only: what a strong answer must include", "Related sample file (Step 5)", "Notes"];
+const CAPNAMES = ["Numerical & Analytical Ability", "Logical Thinking", "Situational Judgement (SJT)", "Problem-Solving", "Self-Leadership & Resilience", "Digital & Data Literacy"];
+const pool = (level, tag) => [HEAD, ...CAPNAMES.flatMap((c, ci) => Array.from({ length: 5 }, (_, i) =>
+  ["X", c, level, ci === 2 || ci === 4 ? "Weighted judgement" : "Single correct answer", `${tag} scenario ${ci}-${i} from Yee Lee`, "What now?", "A", 1, "B", 0, "C", ci === 2 ? -2 : 0, "D", 0, null, "#06 Route Plan", ""]))];
+const sheets = [
+  { name: "Merchandiser", rows: pool("Entry", "ME") },
+  { name: "Sales Rep (GT)", rows: pool("Entry", "DSR") },
+  { name: "Sales Exec (GT)", rows: pool("Entry", "wrong level") },
+];
+const pools = questionsFromSheets(sheets, CLIENT_QUESTIONS);
+assert.deepEqual(pools.byRole, { me: 30, dsr: 30, se: 0 });
+assert.equal(pools.skipped.length, 30, "rows whose level doesn't match the role are skipped");
+assert.equal(pools.questions[0].id, "TRB-NUM-ME1");
+assert.deepEqual(pools.questions[0].roles, ["me"]);
+assert.ok(pools.questions.every((q) => !/Yee Lee/.test(q.prompt.en)), "client name replaced in candidate text");
+assert.equal(questionsFromSheets(sheets, [...CLIENT_QUESTIONS, ...pools.questions]).questions.length, 0, "re-import adds nothing");
+const picked = chooseQuestions([...CLIENT_QUESTIONS, ...pools.questions], null, { level: "Entry", role: "dsr", perCap: [4, 4, 4, 4, 4, 4], open: 0 });
+assert.equal(picked.length, 24);
+assert.ok(picked.every((q) => !q.roles || q.roles.includes("dsr")), "never picks another role's pool");
+assert.ok(picked.every((q) => q.roles?.includes("dsr")), "own pool first");
 console.log(
   "Client checks passed: staff roles and manager visibility, job-level blueprints, open-ended marking, tab-switch auto-submit, client scoring and Excel import.",
 );

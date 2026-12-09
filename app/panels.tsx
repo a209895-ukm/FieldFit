@@ -438,7 +438,9 @@ export function Detail({ candidate: c, benchmark, onUpdate, onLink }: any) {
                 </div>
               ))}
               <p className="profile-facts">
-                {c.switches ?? 0}/{rules.maxWarnings ?? 2} tab switches
+                {c.switches ?? 0}/{rules.maxWarnings ?? 3} tab switches
+                {c.autoSubmitted === "tab switches" && " · locked and auto-submitted"}
+                {c.timedOut?.length ? ` · ${c.timedOut.length} question${c.timedOut.length === 1 ? "" : "s"} timed out` : ""}
                 {elapsed !== null &&
                   ` · finished in ${Math.round(elapsed / 60)} min`}
                 {elapsed !== null && elapsed < 180 && " · unusually fast"}
@@ -1046,7 +1048,7 @@ export function Admin({ workspace: w, onUpdate, section }: any) {
                   type="number"
                   min="1"
                   max="100"
-                  value={settings.rules[key] ?? (key === "maxWarnings" ? 2 : "")}
+                  value={settings.rules[key] ?? (key === "maxWarnings" ? 3 : "")}
                   disabled={!admin}
                   onChange={(e) =>
                     setSettings({

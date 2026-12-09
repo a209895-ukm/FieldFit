@@ -457,7 +457,7 @@ const SHORT = ["NUM", "LOG", "SJT", "PS", "SLR", "DDL"];
 
 export function AssessmentSettings({ workspace, onUpdate }: any) {
   const saved = workspace.settings.rules;
-  const [draft, setDraft] = useState({ ...saved, maxWarnings: saved.maxWarnings ?? 2 });
+  const [draft, setDraft] = useState({ ...saved, maxWarnings: saved.maxWarnings ?? 3 });
   const [confirm, setConfirm] = useState(false);
   const keys = ["proficient", "strong", "maxWarnings"] as const;
   const dirty = keys.some((k) => (saved[k] ?? 2) !== draft[k]) || saved.core.join() !== [...draft.core].sort().join();
@@ -479,7 +479,7 @@ export function AssessmentSettings({ workspace, onUpdate }: any) {
   const lines = [
     saved.proficient !== draft.proficient && `Proficient from ${saved.proficient} → ${draft.proficient}`,
     saved.strong !== draft.strong && `Strong from ${saved.strong} → ${draft.strong}`,
-    (saved.maxWarnings ?? 2) !== draft.maxWarnings && `Tab-switch warnings ${saved.maxWarnings ?? 2} → ${draft.maxWarnings}`,
+    (saved.maxWarnings ?? 3) !== draft.maxWarnings && `Tab-switch warnings ${saved.maxWarnings ?? 3} → ${draft.maxWarnings}`,
     saved.core.join() !== [...draft.core].sort().join() && `Core capabilities: ${draft.core.map((i: number) => SHORT[i]).join(", ") || "none"}`,
   ].filter(Boolean) as string[];
   const num = (k: (typeof keys)[number], label: string, max: number) => (
@@ -532,7 +532,7 @@ export function AssessmentSettings({ workspace, onUpdate }: any) {
       <div className={"save-bar" + (dirty ? " show" : "")}>
         <span>{invalid ? <b className="warn-text">{invalid}</b> : dirty ? "Unsaved changes · applies to new invitations" : <><CheckCircle2 size={14} /> All changes saved</>}</span>
         <div>
-          <Button variant="ghost" disabled={!dirty} onClick={() => setDraft({ ...saved, maxWarnings: saved.maxWarnings ?? 2 })}><RotateCcw size={14} /> Discard</Button>
+          <Button variant="ghost" disabled={!dirty} onClick={() => setDraft({ ...saved, maxWarnings: saved.maxWarnings ?? 3 })}><RotateCcw size={14} /> Discard</Button>
           <Button disabled={!dirty || !!invalid} onClick={() => setConfirm(true)}>Review and save</Button>
         </div>
       </div>

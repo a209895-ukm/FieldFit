@@ -24,6 +24,23 @@ export type Visual =
       tiles: { label: Text; value: string }[];
       columns: Record<Lang, string[]>;
       rows: Record<Lang, string[][]>;
+    }
+  | {
+      /** Chiller or shelf plan: each shelf is a row of product facings; `stock` = cans in that facing now. */
+      kind: "planogram";
+      title: Text;
+      depth: number;
+      shelves: { label: Text; facings: { sku: string; tone: "gold" | "blue" | "silver" | "red"; stock: number }[] }[];
+      note?: Text;
+    }
+  | {
+      /** A report table; `highlight` marks a row the question points to. */
+      kind: "table";
+      title: Text;
+      columns: Record<Lang, string[]>;
+      rows: Record<Lang, string[][]>;
+      highlight?: number;
+      note?: Text;
     };
 export type Question = {
   id: string;
@@ -38,6 +55,8 @@ export type Question = {
   visual?: Visual;
   /** Job level the item was written for. Items without a level are general items. */
   level?: "Entry" | "Junior" | "Senior";
+  /** Job roles the item was written for (from the role sheets of the question pool). Empty = any role at this level. */
+  roles?: string[];
   /** single = one correct answer, weighted = judgement (+1 / 0 / -0.5 / -1 / -2), open = written answer marked by a reviewer. */
   format?: "single" | "weighted" | "open";
   /** false while the BM and Mandarin text still shows English. */
@@ -61,7 +80,7 @@ export const DEFAULT_RULES: Rules = {
   core: [2, 4],
   minutes: 20,
   version: 1,
-  maxWarnings: 2,
+  maxWarnings: 3,
 };
 /**
  * Brings a workspace's saved question bank up to date with this release:
@@ -83,10 +102,12 @@ export function upgradeSettings(
   const known = new Set(questions.map((q) => q.id));
   for (const b of bank)
     if (!known.has(b.id)) questions.push(structuredClone(b));
-  const rules =
+  let rules: Rules =
     settings.rules.version === 1 && settings.rules.minutes === 40
       ? { ...settings.rules, minutes: DEFAULT_RULES.minutes }
       : settings.rules;
+  // The client set 3 tab-switch warnings; rules never edited (version 1) move from the old default of 2.
+  if (rules.version === 1 && (rules.maxWarnings ?? 2) === 2) rules = { ...rules, maxWarnings: 3 };
   return { ...settings, rules, questions };
 }
 function shuffled<T>(items: T[], random: () => number) {
@@ -135,7 +156,7 @@ const defaultRandom = () =>
 export function chooseQuestions(
   bank: Question[],
   random: (() => number) | null = defaultRandom,
-  blueprint?: { level: string; perCap: number[]; open: number },
+  blueprint?: { level: string; perCap: number[]; open: number; role?: string | null },
 ) {
   const rnd = random ?? defaultRandom;
   const active = bank.filter((q) => q.enabled);
@@ -152,10 +173,12 @@ export function chooseQuestions(
     const choice = active.filter(
       (q) => q.cap === cap && q.format !== "open",
     );
-    const own = shuffled(
-      choice.filter((q) => q.level === blueprint.level),
-      rnd,
-    );
+    // The role's own pool first, then items for any role at this level.
+    const fits = (q: Question) => q.level === blueprint.level && (!q.roles?.length || (!!blueprint.role && q.roles.includes(blueprint.role)));
+    const own = [
+      ...shuffled(choice.filter((q) => fits(q) && !!q.roles?.length), rnd),
+      ...shuffled(choice.filter((q) => fits(q) && !q.roles?.length), rnd),
+    ];
     const general = shuffled(
       choice.filter((q) => !q.level),
       rnd,
@@ -164,10 +187,10 @@ export function chooseQuestions(
   });
   const open = shuffled(
     active.filter(
-      (q) => q.format === "open" && q.level === blueprint.level,
+      (q) => q.format === "open" && q.level === blueprint.level && (!q.roles?.length || (!!blueprint.role && q.roles.includes(blueprint.role))),
     ),
     rnd,
-  );
+  ).sort((a, b) => Number(!!b.roles?.length) - Number(!!a.roles?.length));
   const openPicked: Question[] = [];
   for (const q of open)
     if (

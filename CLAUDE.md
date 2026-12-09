@@ -12,8 +12,22 @@ Started as the Kabel DXP challenge entry; now a 10-week client project (Nov 2026
 ## Current focus (from Week 4)
 
 Progress on the clean-up (28 Nov): new sign-in, Dashboard, invite pop-up (manual or file upload), Interviews board,
-Settings and Question bank are done. Still to do: Candidates page and the candidate profile panel, then the
-candidate-side screens. Start guide is hidden (`SHOW_GUIDE` in `app/main.tsx`). Run locally with `npm run dev:pages`.
+Settings and Question bank are done. Start guide is hidden (`SHOW_GUIDE` in `app/main.tsx`). Run locally with `npm run dev:pages`.
+
+Week 6 (9 Dec):
+- Candidates page: invited-date range filter; export downloads only the people shown.
+- Candidate side rebuilt in the staff style (`cx-` classes): welcome → rules and consent → practice round with a
+  spotlight tour (`lib/practice.ts`, 3 unscored items with redrawn exhibits) → timed test → spoken task → review.
+  Forward only; a question whose timer runs out is recorded in `timedOut` and counts as skipped.
+- Tab switches: 3 warnings, the 4th switch locks and submits (`DEFAULT_MAX_WARNINGS = 3`).
+- Question pools: Import Excel reads `FieldFit_QuestionPools.xlsx` (one sheet per job role, 42 items each) and
+  tags items with `roles`; each role's test is drawn from its own pool. The pool file is the client's: import it,
+  never commit it.
+- Scenarios show as the document they refer to (`lib/exhibits.ts`, from "Related sample file"). Client documents
+  are redrawn, never published.
+- Bahasa Malaysia and Mandarin for candidates are **on hold**: `CANDIDATE_LANGUAGES_ON = false` hides the choice.
+  Translations stay in `app/assess/[token]/copy.ts`.
+- Still to do: candidate outcome / booking screens (`app/candidate-journey.tsx`) still use the older style.
 
 
 **Clean up and simplify the prototype.** It has too many screens, buttons, banners and notices. It feels
@@ -43,7 +57,7 @@ complicated for HR staff and for candidates, many of whom take the test on a pho
   - Calculator on numerical items
   - Autosave
 - Spoken task: listen to a voicemail, record a reply (or type it)
-- Tab/window-switch warnings, then auto-submit
+- Tab/window-switch warnings (3), then the next switch locks and auto-submits
 - After submitting:
   - Path A: book an interview slot (Outlook link / .ics) and confirm attendance
   - Path B: HR review
@@ -138,7 +152,8 @@ Key files:
 | `app/approvals.tsx` | Old 5-step HR journey; now only used for Settings → Interview availability |
 | `app/panels.tsx` | Candidate profile sheet (`Detail`), `Benchmarks`, `Admin` (rules, question bank, privacy, audit) |
 | `app/users.tsx` | Master Admin user management |
-| `app/assess/[token]/runner.tsx` | Candidate assessment (timers, tab-switch, open-ended, calculator) |
+| `app/assess/[token]/runner.tsx`, `copy.ts` | Candidate flow: welcome, rules, practice + tour, timed test, tab-switch lock, review; EN/BM/中文 text |
+| `lib/practice.ts`, `lib/exhibits.ts` | Practice round items; document labels and figure highlighting for scenarios |
 | `app/candidate-journey.tsx` | Candidate inbox, next step, booking |
 | `app/demo-guide*.tsx` | Guided client walkthrough (Pages only) |
 | `lib/demo-api.ts` | In-browser API: roles, invitations, scoring, auto-submit, export |

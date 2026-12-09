@@ -31,6 +31,10 @@ export const JOB_ROLES: JobRole[] = [
 export const roleById = (id?: string | null) =>
   JOB_ROLES.find((r) => r.id === id) ?? JOB_ROLES[0];
 
+/** Short code used in lists, e.g. "DSR", "RTS". */
+export const roleShort = (id?: string | null) =>
+  ({ dsr: "DSR", me: "ME", se: "SE", rts: "RTS", asm: "ASM", sm: "SM" } as Record<string, string>)[id ?? ""] ?? (id ?? "").toUpperCase();
+
 /**
  * Assessment length by job level, as set by the client (Step 1, section C).
  * perCap = multiple-choice items per capability (NUM, LOG, SJT, PS, SLR, DDL).
@@ -64,8 +68,14 @@ export function questionSeconds(q: { cap: number; format?: string }) {
   return 90;
 }
 
-/** Anti-cheating: warnings shown before the assessment is submitted automatically. */
-export const DEFAULT_MAX_WARNINGS = 2;
+/**
+ * Bahasa Malaysia and Mandarin for candidates. On hold (Dec 2026): candidates see English only and no
+ * language choice. The translations stay in the code; set to true to offer EN / BM / 中文 again.
+ */
+export const CANDIDATE_LANGUAGES_ON = false;
+
+/** Anti-cheating: tab-switch warnings shown before the next switch locks and submits the assessment (client: 3). */
+export const DEFAULT_MAX_WARNINGS = 3;
 
 /** Hosting decision is pending with the client's IT team (Week 4 proposal). */
 export const STAFF_ROLES = {

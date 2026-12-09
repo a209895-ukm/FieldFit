@@ -206,6 +206,7 @@ export function createDemoTransport(
           assessment: {
             questions: chooseQuestions(state.settings.questions, null, {
               level: job.level,
+              role: job.id,
               perCap: blueprint.perCap,
               open: blueprint.open,
             }),
@@ -264,6 +265,7 @@ export function createDemoTransport(
             roleTitle: candidate.roleTitle ?? null,
             level: candidate.level ?? null,
             written: candidate.written ?? {},
+            timedOut: candidate.timedOut ?? [],
             switches: candidate.switches ?? 0,
             maxWarnings:
               candidate.assessment.rules.maxWarnings ?? DEFAULT_MAX_WARNINGS,
@@ -367,12 +369,18 @@ export function createDemoTransport(
               ))
           )
             return fail("Invalid answer.");
+          // Questions whose own timer ran out move on unanswered; they count as skipped, not missing.
+          const timedOut: string[] = Array.isArray(input.timedOut)
+            ? [...new Set<string>(input.timedOut.filter((id: unknown) =>
+                typeof id === "string" && candidate.assessment.questions.some((q: any) => q.id === id)))]
+            : (candidate.timedOut ?? []);
           if (
             path[2] === "submit" &&
             (!candidate.assessment.questions.every((q: any) =>
-              q.format === "open"
+              timedOut.includes(q.id) ||
+              (q.format === "open"
                 ? String(written[q.id] ?? "").trim().length >= 20
-                : answers[q.id] !== undefined,
+                : answers[q.id] !== undefined),
             ) ||
               (listening &&
                 !listening.questions.every(
@@ -388,6 +396,7 @@ export function createDemoTransport(
               "Complete every question and give your customer reply before submitting.",
             );
           candidate.answers = answers;
+          candidate.timedOut = timedOut;
           candidate.written = written;
           candidate.conversation = input.conversation;
           candidate.communication = comm;
@@ -567,6 +576,7 @@ export function createDemoTransport(
             "Weighted score",
             "Integrity flags",
             "Tab switches",
+            "Timed-out questions",
             "Conversation review",
             ...COMMUNICATION_COLUMNS,
             "Decision",
@@ -590,6 +600,7 @@ export function createDemoTransport(
             c.scores.length ? Math.round(weightedScore(c.scores, c.level)) : "",
             (c.flags ?? []).map((f: any) => `${f.id} ${f.severity}`).join("; "),
             c.switches ?? 0,
+            (c.timedOut ?? []).length,
             c.review?.score ?? "Pending",
             ...communicationCells(c),
             c.decision?.decision ?? "",

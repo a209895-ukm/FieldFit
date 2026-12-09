@@ -29,9 +29,12 @@ import { toast } from "sonner";
 export function CandidateOutcome({
   candidate: c,
   sample = false,
+  compact = false,
 }: {
   candidate: JourneyCandidate;
   sample?: boolean;
+  /** Inside the assessment page, which has its own header: no step bar or name row. */
+  compact?: boolean;
 }) {
   const guide = useGuide();
   const candidates = useDemoCandidates();
@@ -58,13 +61,15 @@ export function CandidateOutcome({
     }
   };
   return (
-    <div className="candidate-outcome">
-      <JourneySteps
-        steps={CANDIDATE_STEPS}
-        active={stage}
-        complete={Array.from({ length: stage }, (_, i) => i)}
-      />
-      <div className="journey-person">
+    <div className={"candidate-outcome" + (compact ? " compact" : "")}>
+      {!compact && (
+        <JourneySteps
+          steps={CANDIDATE_STEPS}
+          active={stage}
+          complete={Array.from({ length: stage }, (_, i) => i)}
+        />
+      )}
+      {!compact && <div className="journey-person">
         <span className="journey-avatar">
           {c.name
             .split(" ")
@@ -79,7 +84,7 @@ export function CandidateOutcome({
         {c.journeyPreview && (
           <span className="journey-tag">Walkthrough result</span>
         )}
-      </div>
+      </div>}
       {decision ? (
         <section className="journey-result">
           <CheckCircle2 />
@@ -353,11 +358,11 @@ export function CandidateOutcome({
     </div>
   );
 }
-export function CandidateNextStep({ token }: { token: string }) {
+export function CandidateNextStep({ token, compact = false }: { token: string; compact?: boolean }) {
   const candidates = useDemoCandidates();
   const c = candidates.find((c) => c.accessToken === token);
   return c ? (
-    <CandidateOutcome candidate={c} />
+    <CandidateOutcome candidate={c} compact={compact} />
   ) : (
     <div className="journey-result">
       <CheckCircle2 />

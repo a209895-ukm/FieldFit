@@ -76,6 +76,65 @@ export function QuestionVisual({
       </figure>
     );
   }
+  if (visual.kind === "planogram") {
+    const label = { en: "cans", ms: "tin", zh: "罐" }[lang];
+    return (
+      <figure className="question-visual planogram" aria-label={visual.title[lang]}>
+        <figcaption>{visual.title[lang]}</figcaption>
+        <div className="pg-unit">
+          {visual.shelves.map((shelf, i) => (
+            <div className="pg-shelf" key={i}>
+              <span className="pg-shelf-label">{shelf.label[lang]}</span>
+              <div className="pg-facings">
+                {shelf.facings.map((f, j) => (
+                  <div className={"pg-facing tone-" + f.tone} key={j} title={`${f.sku}: ${f.stock}/${visual.depth}`}>
+                    <div className="pg-cans" aria-hidden>
+                      {Array.from({ length: visual.depth }, (_, k) => (
+                        <i key={k} className={k < f.stock ? "full" : ""} />
+                      ))}
+                    </div>
+                    <strong>{f.sku}</strong>
+                    <small>
+                      {f.stock}/{visual.depth} {label}
+                    </small>
+                  </div>
+                ))}
+              </div>
+            </div>
+          ))}
+        </div>
+        {visual.note && <p className="qv-note">{visual.note[lang]}</p>}
+      </figure>
+    );
+  }
+  if (visual.kind === "table") {
+    return (
+      <figure className="question-visual report" aria-label={visual.title[lang]}>
+        <figcaption>{visual.title[lang]}</figcaption>
+        <div className="qv-scroll">
+          <table>
+            <thead>
+              <tr>
+                {visual.columns[lang].map((c) => (
+                  <th key={c}>{c}</th>
+                ))}
+              </tr>
+            </thead>
+            <tbody>
+              {visual.rows[lang].map((row, r) => (
+                <tr key={r} className={visual.highlight === r ? "hl" : undefined}>
+                  {row.map((cell, i) => (
+                    <td key={i}>{cell}</td>
+                  ))}
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+        {visual.note && <p className="qv-note">{visual.note[lang]}</p>}
+      </figure>
+    );
+  }
   return (
     <figure
       className="question-visual dashboard"

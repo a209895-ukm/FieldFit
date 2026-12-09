@@ -26,8 +26,8 @@ import {
   SheetTitle,
 } from "@/components/ui/sheet";
 import { CAPS, LANGS, type Lang, type Question } from "@/lib/assessment";
-import { BLUEPRINTS, LEVELS } from "@/lib/client-config";
-import { questionsFromRows } from "@/lib/bank-import";
+import { BLUEPRINTS, JOB_ROLES, LEVELS, roleShort } from "@/lib/client-config";
+import { questionsFromSheets } from "@/lib/bank-import";
 import { api } from "./panels";
 
 const SHORT = ["NUM", "LOG", "SJT", "PS", "SLR", "DDL"];
@@ -47,6 +47,7 @@ export function QuestionBank({ workspace, onUpdate }: any) {
   const canEdit = ["admin", "hr"].includes(workspace.user?.role);
   const [level, setLevel] = useState("All");
   const [cap, setCap] = useState(-1);
+  const [role, setRole] = useState("all");
   const [query, setQuery] = useState("");
   const [showRetired, setShowRetired] = useState(false);
   const [openId, setOpenId] = useState<string | null>(null);
@@ -63,9 +64,10 @@ export function QuestionBank({ workspace, onUpdate }: any) {
           (showRetired || q.enabled) &&
           (level === "All" || (level === "General" ? !q.level : q.level === level)) &&
           (cap < 0 || q.cap === cap) &&
+          (role === "all" || (q.roles?.length ? q.roles.includes(role) : q.level === JOB_ROLES.find((r) => r.id === role)?.level)) &&
           (q.id + " " + q.prompt.en).toLowerCase().includes(query.toLowerCase()),
       ),
-    [bank, level, cap, query, showRetired],
+    [bank, level, cap, role, query, showRetired],
   );
   const retiredCount = bank.filter((q) => !q.enabled).length;
   const current = bank.find((q) => q.id === openId) ?? null;
@@ -213,6 +215,12 @@ export function QuestionBank({ workspace, onUpdate }: any) {
             </button>
           ))}
         </div>
+        <select className="qb-select" value={role} onChange={(e) => setRole(e.target.value)} aria-label="Job role">
+          <option value="all">All job roles</option>
+          {JOB_ROLES.map((r) => (
+            <option key={r.id} value={r.id}>{r.title.split(" (")[0].split(" - ")[0]}</option>
+          ))}
+        </select>
         <select className="qb-select" value={cap} onChange={(e) => setCap(Number(e.target.value))} aria-label="Capability">
           <option value={-1}>All capabilities</option>
           {CAPS.map((c, i) => (
@@ -258,7 +266,7 @@ export function QuestionBank({ workspace, onUpdate }: any) {
               {q.translated === false && <em>EN only</em>}
             </span>
             <span>{SHORT[q.cap]}</span>
-            <span>{q.level ?? "General"}</span>
+            <span>{q.level ?? "General"}{q.roles?.length ? <small className="qb-role"> · {q.roles.map(roleShort).join(", ")}</small> : null}</span>
             <span className={"fmt fmt-" + formatOf(q)}>{FORMAT_LABEL[formatOf(q)]}</span>
             <span onClick={(e) => e.stopPropagation()}>
               {canEdit && (
@@ -571,20 +579,17 @@ function Editor({ q, isNew, onChange, problem, onCancel, onSave }: any) {
 
 function ImportDialog({ open, onOpenChange, bank, onConfirm }: any) {
   const [file, setFile] = useState("");
-  const [result, setResult] = useState<{ questions: Question[]; skipped: string[] } | null>(null);
+  const [result, setResult] = useState<{ questions: Question[]; skipped: string[]; byRole: Record<string, number> } | null>(null);
   const [error, setError] = useState("");
   async function read(f: File) {
     setError("");
     try {
-      const { default: readXlsxFile } = await import("read-excel-file");
-      let rows: any[][];
-      try {
-        rows = await readXlsxFile(f, { sheet: "4. Your Questions" });
-      } catch {
-        rows = await readXlsxFile(f);
-      }
+      const { default: readXlsxFile, readSheetNames } = await import("read-excel-file");
+      const names = await readSheetNames(f);
+      const sheets = [];
+      for (const name of names) sheets.push({ name, rows: (await readXlsxFile(f, { sheet: name })) as unknown[][] });
       setFile(f.name);
-      setResult(questionsFromRows(rows, bank));
+      setResult(questionsFromSheets(sheets, bank));
     } catch (e: any) {
       setError(e.message);
     }
@@ -595,7 +600,7 @@ function ImportDialog({ open, onOpenChange, bank, onConfirm }: any) {
       <DialogContent>
         <DialogHeader>
           <DialogTitle>Import questions from Excel</DialogTitle>
-          <DialogDescription>Use the template below or the client’s Question Bank form (tab “4. Your Questions”).</DialogDescription>
+          <DialogDescription>Use the question pools file (one sheet per job role), the template below, or the client’s form (tab “4. Your Questions”).</DialogDescription>
         </DialogHeader>
         {!result ? (
           <>
@@ -614,9 +619,13 @@ function ImportDialog({ open, onOpenChange, bank, onConfirm }: any) {
           <>
             <p className="muted small">{file}</p>
             <div className="import-sum">
-              {LEVELS.map((l) => (
-                <div key={l}><strong>{byLevel(l)}</strong><span>{l}</span></div>
-              ))}
+              {Object.keys(result.byRole).length
+                ? JOB_ROLES.filter((r) => result.byRole[r.id] !== undefined).map((r) => (
+                    <div key={r.id}><strong>{result.byRole[r.id]}</strong><span>{roleShort(r.id)}</span></div>
+                  ))
+                : LEVELS.map((l) => (
+                    <div key={l}><strong>{byLevel(l)}</strong><span>{l}</span></div>
+                  ))}
               <div><strong>{result.questions.filter((q) => q.format === "open").length}</strong><span>open-ended</span></div>
             </div>
             {result.skipped.length > 0 && (
