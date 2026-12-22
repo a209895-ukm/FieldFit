@@ -4840,3 +4840,19 @@ blockquote {
 .cx-split.single .cx-how { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; }
 .cx-split.single .cx-how li { flex-direction: column; gap: 10px; padding: 14px; border: 1px solid #e1e7e2; border-radius: 12px; }
 @media (max-width: 720px) { .cx-split.single .cx-how { grid-template-columns: 1fr; } .cx-split.single .cx-how li { flex-direction: row; } }
+
+/* Staff sign-in (server version): divider between email code and Microsoft sign-in */
+.login-divider {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin: 16px 0 8px;
+  color: var(--muted-foreground, #6b7280);
+  font-size: 13px;
+}
+.login-divider::before,
+.login-divider::after {
+  content: "";
+  flex: 1;
+  border-top: 1px solid var(--border, #e5e7eb);
+}

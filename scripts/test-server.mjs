@@ -1,7 +1,9 @@
-// End-to-end checks for the Node server (run the server first, e.g. `npm run build && npm start`).
-//   node --experimental-strip-types scripts/test-server.mjs [http://127.0.0.1:5173]
+// End-to-end checks for the Node server. Start it with test sign-in codes and the demo accounts:
+//   FIELDFIT_TEST_CODES=/tmp/codes.txt DEMO_ACCOUNTS=on ADMIN_EMAILS=boss@example.test npm start
+//   FIELDFIT_TEST_CODES=/tmp/codes.txt node --experimental-strip-types scripts/test-server.mjs [http://127.0.0.1:5173]
 // Uses fictional data only. Works against SQLite (local) or PostgreSQL (DB_SOCKET/DB_HOST set).
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { createDemoTransport } from "../lib/demo-api.ts";
 import {
   roleById,
@@ -47,20 +49,90 @@ async function call(
   } catch {}
   return { status: r.status, body, cookie: cookies.join("; ") };
 }
+const codesFile = process.env.FIELDFIT_TEST_CODES;
+assert.ok(
+  codesFile,
+  "Set FIELDFIT_TEST_CODES to the same file the server writes codes to.",
+);
+const codes = () => {
+  try {
+    return readFileSync(codesFile, "utf8")
+      .trim()
+      .split("\n")
+      .filter(Boolean)
+      .map((l) => JSON.parse(l));
+  } catch {
+    return [];
+  }
+};
+const lastCode = (email) => {
+  const mail = codes()
+    .filter((m) => m.to === email)
+    .at(-1);
+  return mail ? mail.text.match(/\b(\d{6})\b/)[1] : null;
+};
 const signIn = async (email) => {
-  const r = await call("/api/session", { data: { email } });
+  const sent = await call("/api/session/code", { data: { email } });
+  eq(
+    sent.status,
+    200,
+    "code requested for " + email + ": " + JSON.stringify(sent.body),
+  );
+  const r = await call("/api/session/verify", {
+    data: { email, code: lastCode(email) },
+  });
   eq(r.status, 200, "sign in " + email + ": " + JSON.stringify(r.body));
   return r.cookie;
 };
 
+// Sign-in security
+const config = (await call("/api/auth/config")).body;
+eq(config.email, true, "email codes enabled");
+eq(
+  (await call("/api/session", { data: { email: "admin@company.example" } }))
+    .status,
+  404,
+  "no sign-in without a code",
+);
+const before = codes().length;
+const unknown = await call("/api/session/code", {
+  data: { email: "nobody@example.test" },
+});
+eq(unknown.status, 200, "unknown email gets the same answer");
+eq(codes().length, before, "no code sent to an unknown email");
+await call("/api/session/code", { data: { email: "manager@company.example" } });
+const real = lastCode("manager@company.example");
+const wrong = String((Number(real) + 1) % 1000000).padStart(6, "0");
+for (let i = 0; i < 5; i++)
+  eq(
+    (
+      await call("/api/session/verify", {
+        data: { email: "manager@company.example", code: wrong },
+      })
+    ).status,
+    400,
+    "wrong code rejected",
+  );
+eq(
+  (
+    await call("/api/session/verify", {
+      data: { email: "manager@company.example", code: real },
+    })
+  ).status,
+  400,
+  "code dies after 5 wrong tries",
+);
+const boss = await signIn("boss@example.test");
+eq(
+  (await call("/api/session", { cookie: boss })).body.user.role,
+  "admin",
+  "ADMIN_EMAILS account is a Master Admin",
+);
+const loggedOut = await call("/api/session/logout", { cookie: boss, data: {} });
+eq(loggedOut.status, 200, "sign out");
+
 // Staff sign-in
 eq((await call("/api/workspace")).status, 401, "workspace needs sign-in");
-eq(
-  (await call("/api/session", { data: { email: "nobody@example.test" } }))
-    .status,
-  401,
-  "unknown account",
-);
 const admin = await signIn("admin@company.example");
 const hr = await signIn("hr@company.example");
 const manager = await signIn("manager@company.example");
@@ -433,5 +505,5 @@ eq(
 );
 
 console.log(
-  `PASS: ${checks} server checks — staff sign-in and roles, job-role blueprints matching the demo, one-browser sessions, simultaneous saves, voice upload and playback, tab-switch auto-submit, manager visibility, review, decision, export, users, purge and reissue.`,
+  `PASS: ${checks} server checks — email-code sign-in (unknown emails, wrong codes, rate limits, bootstrap admin), staff roles, job-role blueprints matching the demo, one-browser sessions, simultaneous saves, voice upload and playback, tab-switch auto-submit, manager visibility, review, decision, export, users, purge and reissue.`,
 );

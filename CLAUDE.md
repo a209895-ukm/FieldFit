@@ -141,6 +141,9 @@ Full status, system design, costs and the deployment runbook are in **`docs/PROJ
     Server-only extras: hashed invite tokens, one-browser candidate session cookie, signed staff cookie from
     `/api/session`, recordings (`server/audio.ts`). `npm run test:api` runs 57 HTTP checks against a running server.
   - Still browser-only: the interview booking / approval journey (`app/journey-state.ts`, localStorage).
+  - Staff sign-in on the server (`server/auth.ts`): email one-time code or Microsoft sign-in, invite-only, rate-limited,
+    signed `ff_staff` cookie. Demo accounts are off unless `DEMO_ACCOUNTS=on`; `ADMIN_EMAILS` seeds Master Admins.
+    All settings are listed at the top of `server/auth.ts` and in `docs/PROJECT.md`.
 - **Routing:** hash routes in Pages mode.
   - `#/`: welcome
   - `#/login`: staff sign-in
@@ -188,8 +191,8 @@ npm run check            # tsc
 npm test                 # assessment checks
 npm run test:pages       # Pages demo API flow
 npm run test:client      # client rules: roles, blueprints, scoring, auto-submit, Excel import
-npm run test:api         # server API checks (needs the server running on :5173)
-node scripts/load-test.mjs <url> 50   # 50 candidates at once against a running server
+npm run test:api         # server checks; start the server with FIELDFIT_TEST_CODES=/tmp/codes.txt DEMO_ACCOUNTS=on ADMIN_EMAILS=boss@example.test, run with the same FIELDFIT_TEST_CODES
+STAFF_EMAIL=you@example.com node scripts/load-test.mjs <url> 50   # 50 candidates at once; asks for your sign-in code
 node --experimental-strip-types scripts/test-approval.mjs
 node --experimental-strip-types scripts/test-journey.mjs
 npm run prepare:pages    # build the demo into index.html + site-assets/ at the repo root

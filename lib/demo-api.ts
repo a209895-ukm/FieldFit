@@ -57,6 +57,8 @@ export function createDemoTransport(
   storage: Pick<Storage, "getItem" | "setItem">,
   clock = Date.now,
   session: () => string | null = () => storage.getItem(SESSION_KEY),
+  // The server turns the built-in demo accounts off; the GitHub Pages demo keeps them.
+  { demoAccounts = true }: { demoAccounts?: boolean } = {},
 ) {
   function read(): DemoState {
     const raw = storage.getItem(KEY);
@@ -65,9 +67,10 @@ export function createDemoTransport(
       state.settings = upgradeSettings(state.settings, QUESTIONS);
       state.users ??= [];
       // Demo accounts always exist, even in browsers that saved older records.
-      for (const u of DEFAULT_USERS)
-        if (!state.users.some((x) => x.email === u.email))
-          state.users.push(structuredClone(u));
+      if (demoAccounts)
+        for (const u of DEFAULT_USERS)
+          if (!state.users.some((x) => x.email === u.email))
+            state.users.push(structuredClone(u));
       return state;
     }
     return {
@@ -77,7 +80,7 @@ export function createDemoTransport(
       },
       candidates: [],
       audit: [],
-      users: structuredClone(DEFAULT_USERS),
+      users: demoAccounts ? structuredClone(DEFAULT_USERS) : [],
     };
   }
   const iso = () => new Date(clock()).toISOString();

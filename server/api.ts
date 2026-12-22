@@ -2,9 +2,24 @@ import { createDemoTransport } from "../lib/demo-api.js";
 import { DEFAULT_RULES } from "../lib/assessment.js";
 import { QUESTIONS as GENERAL_QUESTIONS } from "../lib/question-bank.js";
 import { CLIENT_QUESTIONS } from "../lib/client-bank.js";
-import { DEFAULT_USERS } from "../lib/session.js";
 import { saveAudio, loadAudio, deleteAudio } from "./audio.js";
 import { ConflictError } from "./database.js";
+import {
+  clearStaffCookie,
+  cookieValue,
+  demoAccounts,
+  emailCodesEnabled,
+  findUser,
+  generalLimit,
+  microsoftCallback,
+  microsoftEnabled,
+  microsoftStart,
+  requestCode,
+  staffCookie,
+  staffEmail,
+  verifyCode,
+  withAccounts,
+} from "./auth.js";
 import { db, now, uid, token, hash, requireThat, HttpError } from "./access.js";
 
 /**
@@ -19,8 +34,6 @@ import { db, now, uid, token, hash, requireThat, HttpError } from "./access.js";
  */
 const WORKSPACE = "main";
 const STATE_KEY = "fieldfit-pages-demo-v1";
-const STAFF_COOKIE = "ff_staff";
-const STAFF_HOURS = 12;
 const AUDIO_TYPES = ["audio/webm", "audio/mp4", "audio/ogg", "audio/mpeg"];
 const MAX_AUDIO = 6_000_000;
 
@@ -46,13 +59,6 @@ function response(
   });
 }
 
-const cookieValue = (req: Request, name: string) =>
-  (req.headers.get("cookie") ?? "")
-    .split(";")
-    .map((s) => s.trim())
-    .find((s) => s.startsWith(name + "="))
-    ?.slice(name.length + 1);
-
 async function loadWorkspace() {
   const row: any = await db()
     .prepare("SELECT data, version FROM workspace_state WHERE id=?")
@@ -68,8 +74,9 @@ async function loadWorkspace() {
             ...CLIENT_QUESTIONS,
           ]),
         },
-        users: structuredClone(DEFAULT_USERS),
+        users: [],
       };
+  data.users = withAccounts(data.users ?? []);
   return { exists: Boolean(row), version: row?.version ?? 0, data };
 }
 
@@ -119,65 +126,6 @@ async function recentAudit() {
     .bind(WORKSPACE)
     .all();
   return rows.results;
-}
-
-const enc = new TextEncoder();
-let keyPromise: Promise<CryptoKey> | null = null;
-/** Signing key for staff cookies: SESSION_SECRET, else derived from the database password. */
-const signingKey = () =>
-  (keyPromise ??= crypto.subtle.importKey(
-    "raw",
-    enc.encode(
-      process.env.SESSION_SECRET ||
-        "fieldfit-session:" + (process.env.DB_PASS ?? "local-development"),
-    ),
-    { name: "HMAC", hash: "SHA-256" },
-    false,
-    ["sign", "verify"],
-  ));
-const hex = (b: ArrayBuffer) =>
-  Array.from(new Uint8Array(b), (n) => n.toString(16).padStart(2, "0")).join(
-    "",
-  );
-async function staffCookie(email: string, secure: boolean) {
-  const expires = Date.now() + STAFF_HOURS * 3600000;
-  const payload = Buffer.from(`${email}|${expires}`).toString("base64url");
-  const sig = hex(
-    await crypto.subtle.sign("HMAC", await signingKey(), enc.encode(payload)),
-  );
-  return (
-    `${STAFF_COOKIE}=${payload}.${sig}; HttpOnly; SameSite=Lax; Path=/; Max-Age=${STAFF_HOURS * 3600}` +
-    (secure ? "; Secure" : "")
-  );
-}
-const clearStaffCookie = (secure: boolean) =>
-  `${STAFF_COOKIE}=; HttpOnly; SameSite=Lax; Path=/; Max-Age=0` +
-  (secure ? "; Secure" : "");
-/** Email from a valid, unexpired staff cookie, or "". */
-async function staffEmail(req: Request) {
-  const value = cookieValue(req, STAFF_COOKIE);
-  const [payload, sig] = (value ?? "").split(".");
-  if (!payload || !/^[a-f0-9]{64}$/.test(sig ?? "")) return "";
-  const ok = await crypto.subtle.verify(
-    "HMAC",
-    await signingKey(),
-    Buffer.from(sig, "hex"),
-    enc.encode(payload),
-  );
-  if (!ok) return "";
-  const [email, expires] = Buffer.from(payload, "base64url")
-    .toString()
-    .split("|");
-  return Number(expires) > Date.now() ? email.toLowerCase() : "";
-}
-/** The staff account for an email, including the demo accounts the demo always provides. */
-function findUser(email: string, users: any[]) {
-  if (!email) return null;
-  const all = [
-    ...users,
-    ...DEFAULT_USERS.filter((d) => !users.some((u) => u.email === d.email)),
-  ];
-  return all.find((u) => u.email === email) ?? null;
 }
 
 /** The candidate's browser must hold the session cookie set when the assessment started. */
@@ -256,6 +204,7 @@ function auditInsert(
 
 export async function handle(req: Request) {
   try {
+    generalLimit(req);
     const url = new URL(req.url);
     const path = url.pathname.slice("/api/".length).split("/");
     const method = req.method;
@@ -286,26 +235,50 @@ export async function handle(req: Request) {
 
     const ws = await loadWorkspace();
     const secure = url.protocol === "https:";
-    if (path[0] === "session" && method === "POST") {
+    const users = ws.data.users ?? [];
+    const field = (name: string) => {
+      try {
+        return String(JSON.parse(bodyText || "{}")[name] ?? "");
+      } catch {
+        return "";
+      }
+    };
+    if (path[0] === "auth" && path[1] === "config" && method === "GET")
+      return response({
+        email: emailCodesEnabled,
+        microsoft: microsoftEnabled,
+        demoAccounts,
+      });
+    if (path[0] === "auth" && path[1] === "microsoft" && method === "GET")
+      return path[2] === "callback"
+        ? await microsoftCallback(req, url.origin, secure, users)
+        : await microsoftStart(url.origin, secure);
+    if (path[0] === "session") {
+      if (method === "GET") {
+        const user = findUser(await staffEmail(req), users);
+        requireThat(user, 401, "Not signed in.");
+        return response({ user });
+      }
       if (path[1] === "logout")
         return response({ ok: true }, 200, {
           "Set-Cookie": clearStaffCookie(secure),
         });
-      let email = "";
-      try {
-        email = String(JSON.parse(bodyText || "{}").email ?? "")
-          .trim()
-          .toLowerCase();
-      } catch {}
-      const user = findUser(email, ws.data.users ?? []);
-      requireThat(
-        user,
-        401,
-        "No account for this email. Ask your Master Admin to add you.",
-      );
-      return response({ user }, 200, {
-        "Set-Cookie": await staffCookie(user.email, secure),
-      });
+      if (path[1] === "code")
+        return response({
+          message: await requestCode(req, field("email"), users),
+        });
+      if (path[1] === "verify") {
+        const user = await verifyCode(
+          req,
+          field("email"),
+          field("code"),
+          users,
+        );
+        return response({ user }, 200, {
+          "Set-Cookie": await staffCookie(user.email, secure),
+        });
+      }
+      throw new HttpError(404, "Action not found.");
     }
 
     // Load only the records this request needs.
@@ -345,8 +318,12 @@ export async function handle(req: Request) {
     };
     const email = await staffEmail(req);
     // No staff session must not count as "no session" (the demo treats that as the Master Admin).
-    const transport = createDemoTransport(storage, Date.now, () =>
-      path[0] === "assessment" || path[0] === "demo" ? null : email || "-",
+    const transport = createDemoTransport(
+      storage,
+      Date.now,
+      () =>
+        path[0] === "assessment" || path[0] === "demo" ? null : email || "-",
+      { demoAccounts },
     );
     const result = await transport(url.pathname, {
       method,

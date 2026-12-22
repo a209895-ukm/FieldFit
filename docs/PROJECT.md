@@ -19,7 +19,7 @@ Last updated: 22 Dec 2026, evening (Week 8). Keep this file current after each w
 
 ## 1. Ideal outcome (definition of done, Week 10)
 
-1. HR, hiring managers and the master admin sign in with their company email (invite-only) and share one workspace.
+1. HR, hiring managers and the master admin sign in with a one-time email code or their Microsoft account (invite-only) and share one workspace.
 2. HR invites candidates by job role; each candidate gets a personal single-use link that works on any phone or laptop, no login.
 3. The candidate takes the role's assessment (client question pool, timers, tab-switch lock, spoken task) and it is scored with the client's rules.
 4. Results, recordings and integrity flags appear for HR and the assigned hiring manager; a person makes every hiring decision.
@@ -34,7 +34,7 @@ Last updated: 22 Dec 2026, evening (Week 8). Keep this file current after each w
 Estimates as of 22 Dec 2026. Adjust after each meeting.
 
 ```
-Overall                     ███████████████░░░░░  ~75%
+Overall                     ████████████████░░░░  ~80%
 
 Requirements & client rules ████████████████████  100%
 Staff / HR interface        ██████████████████░░   90%
@@ -42,7 +42,7 @@ Candidate interface         █████████████████�
 Question bank & import      ████████████████░░░░   80%
 Cloud infrastructure        ██████████████████░░   90%
 Server has client features  █████████████████░░░   85%   (booking journey still browser-only)
-Staff sign-in (invite-only) ████████░░░░░░░░░░░░   40%   (accounts + roles; no password yet)
+Staff sign-in & security    ████████████████░░░░   80%   (email codes, rate limits built; email sender + Microsoft app to set up)
 Testing (devices, UAT)      ██████░░░░░░░░░░░░░░   30%
 Handover & documentation    ████░░░░░░░░░░░░░░░░   20%
 ```
@@ -78,6 +78,8 @@ Handover & documentation    ████░░░░░░░░░░░░░�
 | 22 Dec 2026 | Google Cloud Free Trial started (RM 1,235 credit) — covers the build; Kabel RM 200 fund no longer blocking |
 | 22 Dec 2026 | Server switched to Cloud SQL (PostgreSQL) + Cloud Storage; load test passed |
 | 22 Dec 2026 | Server now runs the same business logic as the browser demo (`lib/demo-api.ts`), so client rules exist in one place |
+| 22 Dec 2026 | Interview booking: when a candidate confirms a slot, email a calendar invite (.ics) to the candidate and the interviewer; Microsoft preferred (send through Microsoft Graph from a company mailbox) |
+| 22 Dec 2026 | Security for IT: email one-time codes, optional Microsoft sign-in, rate limits, demo accounts off, sign-in audit, HSTS. Only Master Admin for now: a209895@siswa.ukm.edu.my; client IT admins (cheehang.lim@ylm.com.my, wellshen.lim@ylm.com.my) to be added later |
 
 ---
 
@@ -102,7 +104,8 @@ All in Google Cloud, region **asia-southeast1 (Singapore)**. No servers to manag
 |---|---|---|
 | Frontend | React 19, TypeScript, Vite 8, Tailwind 4, shadcn-style UI, recharts | `app/`, `components/` |
 | Server | Node 24, plain `node:http`. Runs the shared business logic in `lib/demo-api.ts`, loading and saving only the records each request needs | `server/index.ts`, `server/http.ts`, `server/api.ts` |
-| Access control | Signed staff cookie (`ff_staff`, 12 h) from `/api/session`; hashed single-use token + one-browser session cookie (candidate) | `server/api.ts` |
+| Staff sign-in | Email one-time code (6 digits, 10 min, 5 tries) or Microsoft sign-in (OpenID Connect + PKCE); invite-only; signed HttpOnly cookie (12 h); rate limits; sign-ins in the audit log | `server/auth.ts` |
+| Candidate access | Hashed single-use invite token + one-browser session cookie | `server/api.ts` |
 | Database layer | PostgreSQL when `DB_SOCKET`/`DB_HOST` is set, SQLite file otherwise | `server/database.ts`, `db/migrations/` |
 | Recordings | Cloud Storage when `BUCKET` is set, local files otherwise | `server/audio.ts` |
 | Browser demo | Whole API simulated in the browser + localStorage | `lib/demo-api.ts`, `lib/client-api.pages.ts` |
@@ -121,7 +124,9 @@ All in Google Cloud, region **asia-southeast1 (Singapore)**. No servers to manag
 |---|---|
 | `workspace_state` | One row (`main`): settings, rules, question bank and staff users, as JSON, with a version |
 | `records` | One row per candidate: the full candidate document (role, level, manager, questions, answers, scores, flags, review, decision, outcomes) as JSON, plus token hash, session hash and a version |
-| `audit` | Who did what and when (PDPA audit trail) |
+| `audit` | Who did what and when, including every sign-in, failed code and unknown email (PDPA audit trail) |
+| `login_codes` | One pending sign-in code per email (hashed), with expiry and attempt count |
+| `rate_events` | Recent sign-in attempts per IP and email, for rate limits across instances |
 | `workspaces`, `members`, `candidates` | Old tables from the first server version; no longer used |
 | `_migrations` | Which migration files have run |
 
@@ -129,6 +134,12 @@ Dates are stored as ISO text. Migrations run automatically on start-up, guarded 
 
 ### Security and privacy
 
+- **Staff sign-in is invite-only.** Only emails a Master Admin added (or `ADMIN_EMAILS`) can sign in. Demo accounts are off on the server.
+- **One-time email codes:** 6 digits, valid 10 minutes, 5 attempts, stored only as a hash. The sign-in page never says whether an email has an account.
+- **Sign in with Microsoft** (optional): OpenID Connect with PKCE, state and nonce checks; only existing staff emails are accepted. Their Microsoft MFA policy then applies.
+- **Rate limits:** 3 code requests per email and 10 per IP per 15 minutes; 20 code checks per IP per 15 minutes; about 1,200 API requests per IP per minute.
+- **Sessions:** signed HttpOnly, SameSite cookie, 12 hours; removing a user ends their access immediately. Sign-ins, failed codes and unknown emails are written to the audit log.
+- **Headers:** HSTS (HTTPS only), no framing, no MIME sniffing, no referrer, strict Content Security Policy for the app.
 - Candidates never log in; their link holds a random token stored only as a hash. Starting the test binds it to one browser.
 - Writes are rejected unless they come from the site's own address (`PUBLIC_ORIGIN`).
 - Database is not on the internet; only Cloud Run reaches it through the Cloud SQL connector. The password is in Secret Manager.
@@ -146,6 +157,12 @@ Dates are stored as ISO text. Migrations run automatically on start-up, guarded 
 | `DB_NAME`, `DB_USER` | `fieldfit`, `fieldfit_app` | |
 | `DB_PASS` | secret `db-pass` | |
 | `BUCKET` | `fieldfit-recordings-tcp` | Recordings |
+| `ADMIN_EMAILS` | `a209895@siswa.ukm.edu.my` | Bootstrap Master Admin(s); comma-separated |
+| `SMTP_HOST`, `SMTP_PORT`, `SMTP_USER`, `MAIL_FROM` | e.g. `smtp.gmail.com`, `587`, sender address | Sends sign-in codes |
+| `SMTP_PASS` | secret `smtp-pass` | Mail password / app password |
+| `SESSION_SECRET` | secret `session-secret` | Signs sign-in cookies |
+| `MS_CLIENT_ID`, `MS_TENANT` | from the Entra app registration | Optional Microsoft sign-in |
+| `MS_CLIENT_SECRET` | secret `ms-client-secret` | Optional Microsoft sign-in |
 | max instances | 3 | 3 × 5 connections stays under the Micro plan's ~25 |
 | min instances | 0 | Matches the cost estimate; first visit after idle takes a few seconds |
 
@@ -242,8 +259,8 @@ Use `--update-env-vars`, never `--set-env-vars` (it wipes the others). Rollback:
 
 | # | Task | Owner | Target |
 |---|---|---|---|
-| 1 | Move the interview-booking and approval journey (progression rules, interview slots, booking, confirmations — `app/journey-state.ts`) from browser storage to the server | Tan | Week 9 |
-| 2 | Real staff sign-in: one-time email link or Google/Microsoft sign-in instead of "no password"; turn off the demo accounts | Tan | Week 9 |
+| 1 | Move the interview-booking and approval journey (progression rules, interview slots, booking, confirmations — `app/journey-state.ts`) from browser storage to the server. On slot confirmation, email an Outlook calendar invite (.ics, METHOD:REQUEST) to the candidate and the interviewer through Microsoft Graph (needs IT: Entra app registration with Mail.Send limited to one sender mailbox) | Tan | Week 9 |
+| 2 | Set up the code sender (SMTP) and, when IT agrees, the Microsoft app registration; then add the client's Master Admins (Lim Chee Hang, Lim Well Shen) | Tan | Week 8–9 |
 | 3 | Invitation emails through Gmail; draft wording for client review | Team | Week 9 |
 | 4 | Import the full question pools (`FieldFit_QuestionPools.xlsx`) on the server — never commit the file | Teammate A | Week 9 |
 | 5 | Device tests: laptop, Android (mobile data), iPhone Safari, tablet; then client UAT with a feedback form | Team | Week 9–10 |
@@ -259,7 +276,9 @@ Use `--update-env-vars`, never `--set-env-vars` (it wipes the others). Rollback:
 | Item | Impact | Action |
 |---|---|---|
 | Interview booking and approval journey is still stored in each staff browser | Booking slots and approvals aren't shared between staff or devices | Remaining task 1 |
-| Staff sign-in has no password yet, and the demo accounts are on | Anyone who knows a staff email could sign in | Fictional data only until remaining task 2 is done |
+| Email codes go to whoever controls the mailbox | Mailbox security is the client's | Microsoft sign-in lets their MFA policy apply |
+| Microsoft sign-in not yet tested against a real tenant | May need small fixes when IT registers the app | Test with IT once the app is registered |
+| Email platform unclear: IT earlier said Gmail, booking and sign-in plans assume Microsoft 365 | Wrong integration built | Confirm with IT which one the ylm.com.my mailboxes use |
 | Free Trial ends 23 Mar 2027 | Project is shut down if billing isn't moved | Move to client billing at handover |
 | Micro database has no uptime guarantee | IT concern about speed | Load test passed; upgrade path documented |
 | Data in Singapore, client believed Malaysia | Residency question | Confirm with client; move to KL region when available |

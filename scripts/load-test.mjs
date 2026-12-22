@@ -1,8 +1,8 @@
 // Load test: many candidates taking the assessment at the same time.
 //
-//   node scripts/load-test.mjs https://your-service.run.app 50
+//   STAFF_EMAIL=you@example.com node scripts/load-test.mjs https://your-service.run.app 50
 //
-// Signs in as HR, invites N candidates across the six job roles, then runs all of them at once:
+// Signs in (email code), invites N candidates across the six job roles, then runs all of them at once:
 // open → start → 10 autosaves → voice upload (~300 KB) → submit. Finally loads the HR
 // dashboard. Prints response times per step so you can show how the database copes.
 // It adds test records named "Load test …" to the workspace; delete them afterwards if needed.
@@ -40,9 +40,36 @@ async function call(step, path, { cookie = "", data, raw, type } = {}) {
   };
 }
 
-// Sign in as the HR demo account (change with STAFF_EMAIL=...).
-const { cookie: staff } = await call("sign in", "/api/session", {
-  data: { email: process.env.STAFF_EMAIL ?? "hr@company.example" },
+// Sign in with an email code. STAFF_EMAIL is a staff account on the server; you type the code
+// from your inbox (or, for local tests, it is read from FIELDFIT_TEST_CODES).
+const staffEmail = process.env.STAFF_EMAIL;
+if (!staffEmail) {
+  console.error(
+    "Set STAFF_EMAIL to your staff account, e.g. STAFF_EMAIL=you@example.com node scripts/load-test.mjs <url> 50",
+  );
+  process.exit(1);
+}
+await call("sign in", "/api/session/code", { data: { email: staffEmail } });
+let code;
+if (process.env.FIELDFIT_TEST_CODES) {
+  const { readFileSync } = await import("node:fs");
+  const mail = readFileSync(process.env.FIELDFIT_TEST_CODES, "utf8")
+    .trim()
+    .split("\n")
+    .map((l) => JSON.parse(l))
+    .filter((m) => m.to === staffEmail)
+    .at(-1);
+  code = mail.text.match(/\b(\d{6})\b/)[1];
+} else {
+  const { createInterface } = await import("node:readline/promises");
+  const rl = createInterface({ input: process.stdin, output: process.stdout });
+  code = (
+    await rl.question(`Enter the 6-digit code sent to ${staffEmail}: `)
+  ).trim();
+  rl.close();
+}
+const { cookie: staff } = await call("sign in", "/api/session/verify", {
+  data: { email: staffEmail, code },
 });
 const roles = ["dsr", "me", "se", "rts", "asm", "sm"];
 console.log(`Inviting ${count} test candidates on ${base} …`);

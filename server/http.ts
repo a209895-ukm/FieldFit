@@ -53,9 +53,18 @@ export function apiMiddleware(origin: string) {
       });
       const response = await handle(request);
       outgoing.statusCode = response.status;
-      response.headers.forEach((value, key) => outgoing.setHeader(key, value));
+      response.headers.forEach((value, key) => {
+        if (key !== "set-cookie") outgoing.setHeader(key, value);
+      });
+      const cookies = response.headers.getSetCookie();
+      if (cookies.length) outgoing.setHeader("Set-Cookie", cookies);
       outgoing.setHeader("X-Content-Type-Options", "nosniff");
       outgoing.setHeader("Referrer-Policy", "no-referrer");
+      if (origin.startsWith("https:"))
+        outgoing.setHeader(
+          "Strict-Transport-Security",
+          "max-age=31536000; includeSubDomains",
+        );
       outgoing.end(Buffer.from(await response.arrayBuffer()));
     } catch (error) {
       console.error("API request failed", error);
