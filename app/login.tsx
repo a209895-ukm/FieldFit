@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { ArrowLeft, LogIn, ShieldCheck } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { pageUrl, STATIC_DEMO } from "@/lib/navigation";
@@ -35,7 +35,30 @@ export function BrandMark() {
 export function StaffLogin() {
   const [email, setEmail] = useState("");
   const [error, setError] = useState("");
-  function signIn(address: string) {
+  // Opening the sign-in page (including "Sign out") ends the server sign-in.
+  useEffect(() => {
+    if (!STATIC_DEMO)
+      fetch("/api/session/logout", { method: "POST" }).catch(() => {});
+  }, []);
+  async function signIn(address: string) {
+    if (!STATIC_DEMO) {
+      // Server version: the server checks the account and sets a sign-in cookie.
+      const res = await fetch("/api/session", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ email: address.trim() }),
+      }).catch(() => null);
+      const data = res ? await res.json().catch(() => ({})) : {};
+      if (!res?.ok) {
+        setError(
+          data.error ?? "Sign-in failed. Check your connection and retry.",
+        );
+        return;
+      }
+      setSessionEmail(data.user.email);
+      window.location.assign(pageUrl("/employer"));
+      return;
+    }
     const user = knownUsers().find(
       (u) => u.email.toLowerCase() === address.trim().toLowerCase(),
     );

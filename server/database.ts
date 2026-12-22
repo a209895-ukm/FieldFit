@@ -11,11 +11,20 @@ import { createHash } from "node:crypto";
 type Value = string | number | bigint | null | Uint8Array;
 type Result = { meta: { changes: number } };
 
+/** A batched write that expected to change N rows changed a different number: someone saved first. */
+export class ConflictError extends Error {}
+const check = (s: { expected?: number }, changes: number) => {
+  if (s.expected !== undefined && changes !== s.expected)
+    throw new ConflictError("Record changed while saving.");
+};
+
 interface Engine {
   first(sql: string, values: Value[]): Promise<any>;
   all(sql: string, values: Value[]): Promise<any[]>;
   run(sql: string, values: Value[]): Promise<Result>;
-  batch(statements: { sql: string; values: Value[] }[]): Promise<Result[]>;
+  batch(
+    statements: { sql: string; values: Value[]; expected?: number }[],
+  ): Promise<Result[]>;
 }
 
 const migrationDir = resolve("db/migrations");
@@ -105,6 +114,7 @@ async function postgresEngine(): Promise<Engine> {
         const results: Result[] = [];
         for (const s of statements) {
           const r = await c.query(numbered(s.sql), params(s.values));
+          check(s, r.rowCount ?? 0);
           results.push({ meta: { changes: r.rowCount ?? 0 } });
         }
         await c.query("COMMIT");
@@ -169,7 +179,11 @@ async function sqliteEngine(): Promise<Engine> {
     async batch(statements) {
       sqlite.exec("BEGIN IMMEDIATE");
       try {
-        const results = statements.map((s) => run(s.sql, s.values));
+        const results = statements.map((s) => {
+          const r = run(s.sql, s.values);
+          check(s, r.meta.changes);
+          return r;
+        });
         sqlite.exec("COMMIT");
         return results;
       } catch (error) {
@@ -193,9 +207,14 @@ class Statement {
   constructor(
     readonly sql: string,
     readonly values: Value[] = [],
+    readonly expected?: number,
   ) {}
   bind(...values: Value[]) {
-    return new Statement(this.sql, values);
+    return new Statement(this.sql, values, this.expected);
+  }
+  /** In a batch, roll everything back unless this statement changes exactly `rows` rows. */
+  expect(rows: number) {
+    return new Statement(this.sql, this.values, rows);
   }
   async first(): Promise<any> {
     return (await engine()).first(this.sql, this.values);

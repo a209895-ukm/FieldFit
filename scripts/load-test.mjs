@@ -2,10 +2,10 @@
 //
 //   node scripts/load-test.mjs https://your-service.run.app 50
 //
-// Creates a fresh test workspace, invites N candidates, then runs all of them at once:
+// Signs in as HR, invites N candidates across the six job roles, then runs all of them at once:
 // open → start → 10 autosaves → voice upload (~300 KB) → submit. Finally loads the HR
 // dashboard. Prints response times per step so you can show how the database copes.
-// It writes test records named "Load test …" into its own workspace only.
+// It adds test records named "Load test …" to the workspace; delete them afterwards if needed.
 
 const base = (process.argv[2] ?? "http://127.0.0.1:5173").replace(/\/$/, "");
 const count = Number(process.argv[3] ?? 50);
@@ -40,7 +40,11 @@ async function call(step, path, { cookie = "", data, raw, type } = {}) {
   };
 }
 
-const { cookie: staff } = await call("dashboard", "/api/workspace");
+// Sign in as the HR demo account (change with STAFF_EMAIL=...).
+const { cookie: staff } = await call("sign in", "/api/session", {
+  data: { email: process.env.STAFF_EMAIL ?? "hr@company.example" },
+});
+const roles = ["dsr", "me", "se", "rts", "asm", "sm"];
 console.log(`Inviting ${count} test candidates on ${base} …`);
 const invites = [];
 for (let i = 0; i < count; i++) {
@@ -51,6 +55,7 @@ for (let i = 0; i < count; i++) {
       email: `loadtest${i + 1}@example.test`,
       language: "en",
       kind: "candidate",
+      role: roles[i % roles.length],
     },
   });
   invites.push(data.path.replace("/assess/", "/api/assessment/"));
@@ -63,13 +68,16 @@ async function candidate(path) {
     data: { language: "en", consent: true },
   });
   const answers = {};
+  const written = {};
   let revision = 0;
   for (const [n, q] of test.questions.entries()) {
-    answers[q.id] = 0;
+    if (q.format === "open")
+      written[q.id] = "Load test written answer with enough detail to submit.";
+    else answers[q.id] = 0;
     if (n % Math.ceil(test.questions.length / 10) === 0) {
       await call("autosave", path + "/save", {
         cookie,
-        data: { answers, conversation: "", revision },
+        data: { answers, written, conversation: "", revision },
       });
       revision++;
     }
@@ -83,6 +91,7 @@ async function candidate(path) {
     cookie,
     data: {
       answers,
+      written,
       conversation:
         "I understand the delay was frustrating. I will check the order and agree a follow-up time.",
       communication: {
