@@ -115,20 +115,32 @@ Not built yet:
 - Question bank: teammate A is building the full bank. Only 8 sample client questions are in `lib/client-bank.ts`.
   The full bank is loaded through Administration → Question bank → Import Excel, using the layout of tab "4. Your Questions".
 
-## Hosting decision (open)
+## Hosting (decided Dec 2026)
 
-The client's IT team asked for Microsoft SharePoint / M365 hosting, but no IT contact is available yet.
-- Proposal: Option 1 is a standalone MVP now, integrating at Week 8. Option 2 is building directly on SharePoint.
-- Until this is decided, **frontend only**: the Pages demo runs entirely in the browser (`lib/demo-api.ts` + localStorage).
-- Don't add Google services; the client uses Microsoft (Outlook / Teams).
+Full status, system design, costs and the deployment runbook are in **`docs/PROJECT.md`**. Read it first and keep it updated.
+
+- Google Cloud, project `fieldfit-tcp-redbull`, region asia-southeast1 (Singapore). Option B: we run the project and
+  hand ownership and billing to the client's IT at handover. Free Trial credit until **23 Mar 2027**.
+- Cloud Run service `fieldfit-test` (Node server) + Cloud SQL PostgreSQL 16 `fieldfit-db` (Micro) + Cloud Storage
+  bucket `fieldfit-recordings-tcp` (180-day deletion). Estimate ~RM 64/month for ~500 monthly active users.
+- Always open https://fieldfit-test-849807655150.asia-southeast1.run.app (it is `PUBLIC_ORIGIN`; the other run.app
+  address fails the origin check).
+- SharePoint / Microsoft hosting is no longer the plan. Staff email may be Google or Microsoft: keep sign-in provider-neutral.
 
 ## Architecture
 
 - **Stack:** React 19, TypeScript, Vite 8, Tailwind 4 and shadcn-style UI (`components/ui`), lucide icons, recharts.
 - **Two builds:**
   - `vite --mode pages` = static demo. `lib/client-api.pages.ts` routes `/api/*` to `lib/demo-api.ts` in the browser.
-  - The normal build has a Node + SQLite server in `server/`. It is **not** updated with the Week 4 client features.
-    Treat the Pages demo as the product for now.
+  - The normal build has a Node server in `server/`: PostgreSQL when `DB_SOCKET`/`DB_HOST` is set (Cloud SQL),
+    SQLite in `.data/` otherwise (`server/database.ts`); recordings in Cloud Storage when `BUCKET` is set, local files
+    otherwise (`server/audio.ts`). This is what runs on Cloud Run.
+  - The server runs the **same business logic** as the browser demo: `server/api.ts` loads the records a request
+    needs (tables `records` and `workspace_state`), runs `createDemoTransport` from `lib/demo-api.ts` on them and
+    writes back what changed with a version check. Change client rules in `lib/demo-api.ts` only; both builds follow.
+    Server-only extras: hashed invite tokens, one-browser candidate session cookie, signed staff cookie from
+    `/api/session`, recordings (`server/audio.ts`). `npm run test:api` runs 57 HTTP checks against a running server.
+  - Still browser-only: the interview booking / approval journey (`app/journey-state.ts`, localStorage).
 - **Routing:** hash routes in Pages mode.
   - `#/`: welcome
   - `#/login`: staff sign-in
@@ -176,6 +188,8 @@ npm run check            # tsc
 npm test                 # assessment checks
 npm run test:pages       # Pages demo API flow
 npm run test:client      # client rules: roles, blueprints, scoring, auto-submit, Excel import
+npm run test:api         # server API checks (needs the server running on :5173)
+node scripts/load-test.mjs <url> 50   # 50 candidates at once against a running server
 node --experimental-strip-types scripts/test-approval.mjs
 node --experimental-strip-types scripts/test-journey.mjs
 npm run prepare:pages    # build the demo into index.html + site-assets/ at the repo root
