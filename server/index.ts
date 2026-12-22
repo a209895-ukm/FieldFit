@@ -2,6 +2,7 @@ import { createServer } from "node:http";
 import { readFile, stat } from "node:fs/promises";
 import { resolve, sep, extname } from "node:path";
 import { apiMiddleware } from "./http.js";
+import { database } from "./database.js";
 
 const host = process.env.HOST ?? "127.0.0.1";
 const port = Number(process.env.PORT ?? 5173);
@@ -42,7 +43,7 @@ createServer(async (req, res) => {
     } catch {}
     if (!exists) {
       if (
-        !["/", "/employee", "/employer"].includes(path) &&
+        !["/", "/employee", "/employer", "/login"].includes(path) &&
         !/^\/assess\/(demo|[a-f0-9]{64})\/?$/.test(path)
       ) {
         res.writeHead(404);
@@ -72,4 +73,12 @@ createServer(async (req, res) => {
     res.writeHead(400);
     res.end("Invalid request.");
   }
-}).listen(port, host, () => console.log(`FieldFit is running at ${origin}`));
+}).listen(port, host, () => {
+  console.log(
+    `FieldFit is running at ${origin} (database: ${database.engine})`,
+  );
+  // Connect and run migrations now, so a database problem shows in the logs straight away.
+  database
+    .ready()
+    .catch((error) => console.error("Database is not reachable yet", error));
+});

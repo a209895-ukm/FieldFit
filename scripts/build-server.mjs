@@ -4,6 +4,7 @@ import { dirname } from "node:path";
 
 const files = [
   "server/database.ts",
+  "server/audio.ts",
   "server/access.ts",
   "server/api.ts",
   "server/http.ts",

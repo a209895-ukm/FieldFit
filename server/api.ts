@@ -1,6 +1,5 @@
 import { z } from "zod";
-import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
-import { dirname, resolve } from "node:path";
+import { saveAudio, loadAudio, deleteAudio } from "./audio.js";
 import {
   actor,
   db,
@@ -39,11 +38,6 @@ import {
   PRACTICE_QUESTIONS,
   PRACTICE_SPEAKING,
 } from "../lib/communication-bank.js";
-const audioDir = resolve(
-  dirname(resolve(process.env.FIELDFIT_DATABASE ?? ".data/fieldfit.sqlite")),
-  "audio",
-);
-const audioFile = (id: string) => resolve(audioDir, id + ".audio");
 const AUDIO_TYPES = ["audio/webm", "audio/mp4", "audio/ogg", "audio/mpeg"];
 const communicationSchema = z.object({
   mode: z.enum(["voice", "typed"]),
@@ -199,8 +193,7 @@ export async function handle(req: Request) {
           413,
           "The recording is too large. Keep your reply under two minutes.",
         );
-        await mkdir(audioDir, { recursive: true });
-        await writeFile(audioFile(c.id), bytes);
+        await saveAudio(c.id, bytes, type);
         await log(c.workspace, "candidate", "recording.saved", c.id, {
           bytes: bytes.length,
           type,
@@ -403,15 +396,12 @@ export async function handle(req: Request) {
     if (path[0] === "candidates" && path[1]) {
       const c = await owned(path[1], a);
       if (path[2] === "audio" && method === "GET") {
-        let bytes: Uint8Array;
-        try {
-          bytes = await readFile(audioFile(c.id));
-        } catch {
+        const bytes = await loadAudio(c.id);
+        if (!bytes)
           throw new HttpError(
             404,
             "No recording is stored for this candidate.",
           );
-        }
         const comm = c.communication ? JSON.parse(c.communication) : null;
         return new Response(new Uint8Array(bytes), {
           headers: {
@@ -530,7 +520,7 @@ export async function handle(req: Request) {
             clearedAttempt: true,
           }),
         ]);
-        await rm(audioFile(c.id), { force: true });
+        await deleteAudio(c.id);
         return response({ path: "/assess/" + raw });
       }
     }
@@ -633,8 +623,7 @@ export async function handle(req: Request) {
         .prepare("SELECT id FROM candidates WHERE workspace=? AND created<?")
         .bind(workspace, cutoff)
         .all();
-      for (const row of expired.results)
-        await rm(audioFile(row.id), { force: true });
+      for (const row of expired.results) await deleteAudio(row.id);
       const result = await db().batch([
         db()
           .prepare("DELETE FROM candidates WHERE workspace=? AND created<?")
