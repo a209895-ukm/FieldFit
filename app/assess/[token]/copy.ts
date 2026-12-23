@@ -381,6 +381,11 @@ export const ui = {
     ],
     startReal: "Start the assessment",
     practiceAgain: "Practise again",
+    emailCheckIntro: (hint: string) => `To make sure it’s you, we’ll email a 6-digit code to ${hint}.`,
+    sendCode: "Email me the code",
+    resendCode: "Send a new code",
+    codeLabel: "Code from your email",
+    codeSent: (hint: string) => `We sent a code to ${hint}. It expires in 10 minutes. Check your junk folder too.`,
     confirmTitle: "Start the assessment now?",
     confirmBody: (m: number) =>
       `The ${m}-minute timer starts and can't be paused. Make sure you have enough time and a stable connection.`,

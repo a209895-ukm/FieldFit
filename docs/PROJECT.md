@@ -8,8 +8,8 @@ Last updated: 22 Dec 2026, evening (Week 8). Keep this file current after each w
 | | |
 |---|---|
 | Repo | https://github.com/a209895-ukm/FieldFit (`main`) |
-| Public demo (browser only) | https://a209895-ukm.github.io/FieldFit/ |
-| Cloud test version | https://fieldfit-test-849807655150.asia-southeast1.run.app |
+| Old browser demo (retired — don't share) | https://a209895-ukm.github.io/FieldFit/ — turn off in GitHub Settings → Pages |
+| **Test version (use this for all testing)** | https://fieldfit-test-849807655150.asia-southeast1.run.app |
 | Google Cloud project | `fieldfit-tcp-redbull` (Free Trial, expires **23 Mar 2027**) |
 | Client meeting | Every Wednesday 4:00–4:30 PM, Microsoft Teams |
 | Client IT | Lim Well Shen (IT Executive), Lim Chee Hang (IT Manager) |
@@ -80,6 +80,9 @@ Handover & documentation    ████░░░░░░░░░░░░░�
 | 22 Dec 2026 | Server now runs the same business logic as the browser demo (`lib/demo-api.ts`), so client rules exist in one place |
 | 22 Dec 2026 | Interview booking: when a candidate confirms a slot, email a calendar invite (.ics) to the candidate and the interviewer; Microsoft preferred (send through Microsoft Graph from a company mailbox) |
 | 22 Dec 2026 | Security for IT: email one-time codes, optional Microsoft sign-in, rate limits, demo accounts off, sign-in audit, HSTS. Only Master Admin for now: a209895@siswa.ukm.edu.my; client IT admins (cheehang.lim@ylm.com.my, wellshen.lim@ylm.com.my) to be added later |
+| 22 Dec 2026 | Confirmed the client is on **Microsoft 365**: tenant "Yee Lee Marketing Sdn. Bhd." (`a4605400-0782-422a-82db-8a1a3666288a`). FieldFit app registered in Microsoft Entra (UKM tenant, multi-tenant, allowed tenants: UKM + Yee Lee) |
+| 22 Dec 2026 | All testing uses the Cloud Run link only; the GitHub Pages demo is retired (it is public and shows client branding and sample questions) |
+| 23 Dec 2026 | Candidates confirm their invited email with a 6-digit code before starting (only the invited person can take the test). Candidate text English only for now; BM and Mandarin in Week 9 |
 
 ---
 
@@ -140,7 +143,7 @@ Dates are stored as ISO text. Migrations run automatically on start-up, guarded 
 - **Rate limits:** 3 code requests per email and 10 per IP per 15 minutes; 20 code checks per IP per 15 minutes; about 1,200 API requests per IP per minute.
 - **Sessions:** signed HttpOnly, SameSite cookie, 12 hours; removing a user ends their access immediately. Sign-ins, failed codes and unknown emails are written to the audit log.
 - **Headers:** HSTS (HTTPS only), no framing, no MIME sniffing, no referrer, strict Content Security Policy for the app.
-- Candidates never log in; their link holds a random token stored only as a hash. Starting the test binds it to one browser.
+- **Only the invited person can start:** a candidate's link holds a random token stored only as a hash. To start, they enter a 6-digit code emailed to the invited address (3 codes per 15 minutes, 5 tries each), so a forwarded link is useless. Starting the test then binds it to one browser. Turn off with `CANDIDATE_EMAIL_CHECK=off` (e.g. during a load test).
 - Writes are rejected unless they come from the site's own address (`PUBLIC_ORIGIN`).
 - Database is not on the internet; only Cloud Run reaches it through the Cloud SQL connector. The password is in Secret Manager.
 - Recordings bucket is private; uploads ≤ 6 MB (about two minutes); only staff of the owning workspace can play them.
@@ -250,7 +253,9 @@ gcloud run deploy fieldfit-test --source . --region=asia-southeast1 --allow-unau
 
 # Check
 gcloud run services logs read fieldfit-test --region=asia-southeast1 --limit=20   # look for "database: postgres"
-node scripts/load-test.mjs https://fieldfit-test-849807655150.asia-southeast1.run.app 50
+gcloud run services update fieldfit-test --region=asia-southeast1 --update-env-vars=CANDIDATE_EMAIL_CHECK=off   # load test only
+STAFF_EMAIL=a209895@siswa.ukm.edu.my node scripts/load-test.mjs https://fieldfit-test-849807655150.asia-southeast1.run.app 50
+gcloud run services update fieldfit-test --region=asia-southeast1 --update-env-vars=CANDIDATE_EMAIL_CHECK=on    # back on
 ```
 
 Use `--update-env-vars`, never `--set-env-vars` (it wipes the others). Rollback: Cloud Run → service → Revisions → route traffic to the previous one.
@@ -278,7 +283,7 @@ Use `--update-env-vars`, never `--set-env-vars` (it wipes the others). Rollback:
 | Interview booking and approval journey is still stored in each staff browser | Booking slots and approvals aren't shared between staff or devices | Remaining task 1 |
 | Email codes go to whoever controls the mailbox | Mailbox security is the client's | Microsoft sign-in lets their MFA policy apply |
 | Microsoft sign-in not yet tested against a real tenant | May need small fixes when IT registers the app | Test with IT once the app is registered |
-| Email platform unclear: IT earlier said Gmail, booking and sign-in plans assume Microsoft 365 | Wrong integration built | Confirm with IT which one the ylm.com.my mailboxes use |
+
 | Free Trial ends 23 Mar 2027 | Project is shut down if billing isn't moved | Move to client billing at handover |
 | Micro database has no uptime guarantee | IT concern about speed | Load test passed; upgrade path documented |
 | Data in Singapore, client believed Malaysia | Residency question | Confirm with client; move to KL region when available |
@@ -298,3 +303,5 @@ Use `--update-env-vars`, never `--set-env-vars` (it wipes the others). Rollback:
 - [ ] This document, the runbook and the cost estimate sent to IT
 - [ ] Staff training session held
 - [ ] Warranty / support terms agreed in writing
+- [ ] Client IT grants admin consent for the FieldFit Microsoft app (if their tenant requires it)
+- [ ] Client IT registers FieldFit in their own Microsoft Entra tenant; swap `MS_CLIENT_ID` / `ms-client-secret` in Cloud Run (the current registration belongs to UKM)

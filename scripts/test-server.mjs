@@ -269,17 +269,56 @@ eq(
   403,
   "must start first",
 );
+// Only the invited person can start: a code goes to the invited email address
+const preview = (await call(entry.api)).body;
+eq(preview.emailCheck, true, "start needs the emailed code");
+ok(
+  preview.emailHint.endsWith("@example.test") &&
+    !preview.emailHint.startsWith("entry.candidate"),
+  "email shown only partly",
+);
 eq(
   (
     await call(entry.api + "/start", {
-      data: { language: "en", consent: false },
+      data: { language: "en", consent: true },
+    })
+  ).status,
+  400,
+  "a forwarded link can't start without the code",
+);
+eq(
+  (await call(entry.api + "/code", { data: {} })).status,
+  200,
+  "start code sent",
+);
+const entryEmail = "entry.candidate@example.test";
+const entryCode = lastCode(entryEmail);
+ok(entryCode, "code emailed to the invited address");
+eq(
+  (
+    await call(entry.api + "/start", {
+      data: {
+        language: "en",
+        consent: true,
+        code: String((Number(entryCode) + 1) % 1000000).padStart(6, "0"),
+      },
+    })
+  ).status,
+  400,
+  "wrong start code rejected",
+);
+eq(
+  (
+    await call(entry.api + "/start", {
+      data: { language: "en", consent: false, code: entryCode },
     })
   ).status,
   400,
   "consent required",
 );
+await call(entry.api + "/code", { data: {} });
 const started = await call(entry.api + "/start", {
-  data: { language: "en", consent: true },
+  data: { language: "en", consent: true, code: lastCode(entryEmail) },
 });
 eq(started.status, 200, "start");
 const candidate = started.cookie;
@@ -373,9 +412,14 @@ eq(submit.body.status, "Completed", "completed");
 
 // Tab switches: after the allowed warnings the next switch submits
 const switcher = await invite(hr, "dsr", "Tab Switcher");
+await call(switcher.api + "/code", { data: {} });
 const s2 = (
   await call(switcher.api + "/start", {
-    data: { language: "en", consent: true },
+    data: {
+      language: "en",
+      consent: true,
+      code: lastCode("tab.switcher@example.test"),
+    },
   })
 ).cookie;
 let last;
@@ -505,5 +549,5 @@ eq(
 );
 
 console.log(
-  `PASS: ${checks} server checks — email-code sign-in (unknown emails, wrong codes, rate limits, bootstrap admin), staff roles, job-role blueprints matching the demo, one-browser sessions, simultaneous saves, voice upload and playback, tab-switch auto-submit, manager visibility, review, decision, export, users, purge and reissue.`,
+  `PASS: ${checks} server checks — email-code sign-in (unknown emails, wrong codes, rate limits, bootstrap admin), candidate start codes, staff roles, job-role blueprints matching the demo, one-browser sessions, simultaneous saves, voice upload and playback, tab-switch auto-submit, manager visibility, review, decision, export, users, purge and reissue.`,
 );

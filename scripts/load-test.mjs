@@ -91,8 +91,27 @@ for (let i = 0; i < count; i++) {
 const audio = new Uint8Array(300_000).fill(7); // about a one-minute compressed reply
 async function candidate(path) {
   const { data: test } = await call("open test", path);
+  let code;
+  if (test.emailCheck) {
+    // Candidate start codes: only readable in local tests. On Cloud Run, run the load test with
+    // CANDIDATE_EMAIL_CHECK=off for its duration (the test emails don't exist).
+    if (!process.env.FIELDFIT_TEST_CODES)
+      throw new Error(
+        "Candidate email check is on. Set CANDIDATE_EMAIL_CHECK=off on the server for the load test.",
+      );
+    await call("start code", path + "/code", { data: {} });
+    const { readFileSync } = await import("node:fs");
+    const n = test.name.match(/\d+/)[0];
+    const mail = readFileSync(process.env.FIELDFIT_TEST_CODES, "utf8")
+      .trim()
+      .split("\n")
+      .map((l) => JSON.parse(l))
+      .filter((m) => m.to === `loadtest${n}@example.test`)
+      .at(-1);
+    code = mail.text.match(/\b(\d{6})\b/)[1];
+  }
   const { cookie } = await call("start", path + "/start", {
-    data: { language: "en", consent: true },
+    data: { language: "en", consent: true, ...(code ? { code } : {}) },
   });
   const answers = {};
   const written = {};

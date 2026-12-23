@@ -56,6 +56,8 @@ export default function Assessment({ token }: { token: string }) {
   const [lang, setLang] = useState<Lang>("en");
   const [stage, setStage] = useState<Stage>("welcome");
   const [consent, setConsent] = useState(false);
+  const [startCode, setStartCode] = useState("");
+  const [codeSent, setCodeSent] = useState(false);
   const [answers, setAnswers] = useState<Record<string, number>>({});
   const [written, setWritten] = useState<Record<string, string>>({});
   const [timedOut, setTimedOut] = useState<string[]>([]);
@@ -238,12 +240,24 @@ export default function Assessment({ token }: { token: string }) {
     try {
       if (demo) setData({ ...data, status: "In progress", started: new Date().toISOString() });
       else {
-        await request("start", { language: lang, consent });
+        await request("start", { language: lang, consent, ...(data?.emailCheck ? { code: startCode } : {}) });
         await load();
         advanceGuide("prepare");
       }
       setConfirmStart(false);
       window.scrollTo({ top: 0 });
+    } catch (e: any) {
+      setError(e.message);
+    } finally {
+      setBusy(false);
+    }
+  }
+  async function sendStartCode() {
+    setBusy(true);
+    setError("");
+    try {
+      await request("code", {});
+      setCodeSent(true);
     } catch (e: any) {
       setError(e.message);
     } finally {
@@ -525,9 +539,35 @@ export default function Assessment({ token }: { token: string }) {
             <DialogDescription>{t.confirmBody(data?.minutes ?? 30)}</DialogDescription>
           </DialogHeader>
           {!consent && <p className="cx-warn-last">{c.consent}</p>}
+          {!demo && data?.emailCheck && (
+            <div className="cx-code">
+              <p>{codeSent ? ui.en.codeSent(data.emailHint) : ui.en.emailCheckIntro(data.emailHint)}</p>
+              {codeSent && (
+                <label>
+                  <span>{ui.en.codeLabel}</span>
+                  <input
+                    inputMode="numeric"
+                    autoComplete="one-time-code"
+                    maxLength={7}
+                    autoFocus
+                    value={startCode}
+                    onChange={(e) => setStartCode(e.target.value)}
+                    placeholder="123456"
+                  />
+                </label>
+              )}
+              {error && <p className="cx-warn-last" role="alert">{error}</p>}
+              <button type="button" className="text-link" disabled={busy} onClick={sendStartCode}>
+                {codeSent ? ui.en.resendCode : ui.en.sendCode}
+              </button>
+            </div>
+          )}
           <div className="cx-dialog-actions">
             <Button variant="outline" onClick={() => setConfirmStart(false)}>{t.notYet}</Button>
-            <Button disabled={busy || !consent} onClick={start}>
+            <Button
+              disabled={busy || !consent || (!demo && data?.emailCheck && startCode.replace(/\s/g, "").length !== 6)}
+              onClick={start}
+            >
               {t.startReal} <ArrowRight size={15} />
             </Button>
           </div>

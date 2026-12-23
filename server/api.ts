@@ -5,6 +5,10 @@ import { CLIENT_QUESTIONS } from "../lib/client-bank.js";
 import { saveAudio, loadAudio, deleteAudio } from "./audio.js";
 import { ConflictError } from "./database.js";
 import {
+  candidateCheck,
+  emailHint,
+  requireCandidateCode,
+  sendCandidateCode,
   clearStaffCookie,
   cookieValue,
   demoAccounts,
@@ -289,6 +293,23 @@ export async function handle(req: Request) {
     if (path[0] === "assessment") {
       candidate = await recordByToken(path[1]);
       sessionAlready = await requireCandidateSession(req, candidate);
+      if (path[2] === "code" && method === "POST") {
+        requireThat(candidateCheck, 404, "Action not found.");
+        requireThat(
+          !sessionAlready,
+          409,
+          "This assessment has already started.",
+        );
+        return response(await sendCandidateCode(req, candidate));
+      }
+      // Only the invited person can start: they must enter the code emailed to the invited address.
+      if (
+        path[2] === "start" &&
+        method === "POST" &&
+        candidateCheck &&
+        !sessionAlready
+      )
+        await requireCandidateCode(req, candidate.id, field("code"));
       if (!sessionAlready && (method !== "GET" || path[2]))
         requireThat(path[2] === "start", 403, "Start the assessment first.");
       records = [candidate];
@@ -435,11 +456,27 @@ export async function handle(req: Request) {
         );
     }
 
+    let resultBody: ArrayBuffer | string = await result.arrayBuffer();
+    if (
+      candidateCheck &&
+      path[0] === "assessment" &&
+      !path[2] &&
+      method === "GET" &&
+      result.ok &&
+      candidate
+    ) {
+      // Tell the candidate page that starting needs the emailed code, and where it goes.
+      const data = JSON.parse(new TextDecoder().decode(resultBody));
+      data.emailCheck = data.status === "Invited";
+      data.emailHint = emailHint(candidate.doc.email);
+      resultBody = JSON.stringify(data);
+    }
     const out = new Headers(result.headers);
     out.set("Cache-Control", "no-store");
     out.set("X-Content-Type-Options", "nosniff");
     for (const [k, v] of Object.entries(headers)) out.set(k, v);
-    return new Response(await result.arrayBuffer(), {
+    if (typeof resultBody === "string") out.delete("content-length");
+    return new Response(resultBody, {
       status: result.status,
       headers: out,
     });

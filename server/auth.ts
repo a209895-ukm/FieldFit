@@ -229,6 +229,102 @@ async function sendMail(
   });
 }
 
+/** Store a fresh 6-digit code for `key` (replacing any earlier one) and return it. */
+async function issueCode(key: string) {
+  const code = String(
+    100000 + (crypto.getRandomValues(new Uint32Array(1))[0] % 900000),
+  );
+  await db().batch([
+    db().prepare("DELETE FROM login_codes WHERE email=?").bind(key),
+    db()
+      .prepare(
+        "INSERT INTO login_codes(email,code_hash,expires,attempts) VALUES(?,?,?,0)",
+      )
+      .bind(
+        key,
+        await codeHash(key, code),
+        new Date(Date.now() + CODE_MINUTES * 60000).toISOString(),
+      ),
+  ]);
+  return code;
+}
+/** True if `code` matches; counts wrong tries and deletes the code after 5 or on success. */
+async function checkCode(key: string, rawCode: string) {
+  const code = String(rawCode ?? "").replace(/\s/g, "");
+  if (!/^\d{6}$/.test(code)) return false;
+  const row: any = await db()
+    .prepare("SELECT * FROM login_codes WHERE email=?")
+    .bind(key)
+    .first();
+  if (!row) return false;
+  if (Date.parse(row.expires) <= Date.now()) {
+    await db().prepare("DELETE FROM login_codes WHERE email=?").bind(key).run();
+    return false;
+  }
+  if ((await codeHash(key, code)) !== row.code_hash) {
+    await db()
+      .prepare(
+        Number(row.attempts) + 1 >= CODE_ATTEMPTS
+          ? "DELETE FROM login_codes WHERE email=?"
+          : "UPDATE login_codes SET attempts=attempts+1 WHERE email=?",
+      )
+      .bind(key)
+      .run();
+    return false;
+  }
+  await db().prepare("DELETE FROM login_codes WHERE email=?").bind(key).run();
+  return true;
+}
+
+// ---- Candidate email check ------------------------------------------------------------------
+/** On unless CANDIDATE_EMAIL_CHECK=off, and only when codes can be emailed. */
+export const candidateCheck =
+  emailCodesEnabled && process.env.CANDIDATE_EMAIL_CHECK !== "off";
+export function emailHint(email: string) {
+  const [name, domain] = String(email).split("@");
+  if (!domain) return "";
+  return `${name.slice(0, 2)}${"•".repeat(Math.max(1, name.length - 2))}@${domain}`;
+}
+/** Email a start code to the invited candidate's address. */
+export async function sendCandidateCode(
+  req: Request,
+  record: { id: string; doc: any },
+) {
+  requireThat(
+    record.doc.status === "Invited",
+    409,
+    "This assessment has already started.",
+  );
+  // Generous per network: candidates on one office Wi-Fi share an IP. The per-link limits
+  // (3 codes per 15 minutes, 5 tries each) are what stop guessing.
+  await limit("cand-ip:" + clientIp(req), 200, 15);
+  await limit("cand:" + record.id, 3, 15);
+  const code = await issueCode("cand:" + record.id);
+  await sendMail(
+    record.doc.email,
+    `Your FieldFit assessment code: ${code}`,
+    `Your code to start the FieldFit assessment is ${code}.\n\nIt expires in ${CODE_MINUTES} minutes. If you didn't request it, ignore this email.`,
+    `<p>Your code to start the FieldFit assessment is</p><p style="font-size:28px;font-weight:700;letter-spacing:4px">${code}</p><p>It expires in ${CODE_MINUTES} minutes. If you didn't request it, ignore this email.</p>`,
+  );
+  await audit("Candidate", "candidate.code.sent", { record: record.id });
+  return { emailHint: emailHint(record.doc.email) };
+}
+/** Throws unless the candidate entered the right code. */
+export async function requireCandidateCode(
+  req: Request,
+  recordId: string,
+  code: string,
+) {
+  await limit("cand-verify-ip:" + clientIp(req), 400, 15);
+  if (!(await checkCode("cand:" + recordId, code))) {
+    await audit("Candidate", "candidate.code.wrong", { record: recordId });
+    throw new HttpError(
+      400,
+      "That code is wrong or has expired. Request a new code.",
+    );
+  }
+}
+
 const GENERIC_SENT =
   "If this email has a FieldFit staff account, a sign-in code is on its way. Check your inbox and junk folder.";
 
@@ -255,21 +351,7 @@ export async function requestCode(
     await audit("Unknown", "signin.code.unknown-email", { email });
     return GENERIC_SENT;
   }
-  const code = String(
-    100000 + (crypto.getRandomValues(new Uint32Array(1))[0] % 900000),
-  );
-  await db().batch([
-    db().prepare("DELETE FROM login_codes WHERE email=?").bind(email),
-    db()
-      .prepare(
-        "INSERT INTO login_codes(email,code_hash,expires,attempts) VALUES(?,?,?,0)",
-      )
-      .bind(
-        email,
-        await codeHash(email, code),
-        new Date(Date.now() + CODE_MINUTES * 60000).toISOString(),
-      ),
-  ]);
+  const code = await issueCode(email);
   await sendMail(
     email,
     `Your FieldFit sign-in code: ${code}`,
@@ -290,33 +372,10 @@ export async function verifyCode(
   const code = String(rawCode ?? "").replace(/\s/g, "");
   await limit("verify-ip:" + clientIp(req), 20, 15);
   const fail = "That code is wrong or has expired. Request a new code.";
-  requireThat(/^\d{6}$/.test(code), 400, fail);
-  const row: any = await db()
-    .prepare("SELECT * FROM login_codes WHERE email=?")
-    .bind(email)
-    .first();
-  if (!row || Date.parse(row.expires) <= Date.now()) {
-    if (row)
-      await db()
-        .prepare("DELETE FROM login_codes WHERE email=?")
-        .bind(email)
-        .run();
+  if (!(await checkCode(email, code))) {
+    await audit("Unknown", "signin.code.wrong", { email });
     throw new HttpError(400, fail);
   }
-  if ((await codeHash(email, code)) !== row.code_hash) {
-    const attempts = Number(row.attempts) + 1;
-    await db()
-      .prepare(
-        attempts >= CODE_ATTEMPTS
-          ? "DELETE FROM login_codes WHERE email=?"
-          : "UPDATE login_codes SET attempts=attempts+1 WHERE email=?",
-      )
-      .bind(email)
-      .run();
-    await audit("Unknown", "signin.code.wrong", { email, attempts });
-    throw new HttpError(400, fail);
-  }
-  await db().prepare("DELETE FROM login_codes WHERE email=?").bind(email).run();
   const user = findUser(email, users);
   requireThat(user, 400, fail);
   await audit(user.name ?? email, "signin.success", {
