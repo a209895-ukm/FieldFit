@@ -167,45 +167,77 @@ export function VoiceRecorder({
       "audio/mp4",
       "audio/ogg",
     ].find((m) => MediaRecorder.isTypeSupported?.(m));
-    const recorder = new MediaRecorder(
-      stream,
-      mime ? { mimeType: mime } : undefined,
-    );
+    let recorder: MediaRecorder;
+    try {
+      recorder = new MediaRecorder(
+        stream,
+        mime ? { mimeType: mime } : undefined,
+      );
+    } catch {
+      stream.getTracks().forEach((track) => track.stop());
+      setState("error");
+      setError(t.noRecorder);
+      return;
+    }
     const chunks: Blob[] = [];
     recorder.ondataavailable = (e) => e.data.size && chunks.push(e.data);
 
     // Silence detection from the microphone level.
-    const ctx = new AudioContext();
-    const analyser = ctx.createAnalyser();
-    analyser.fftSize = 1024;
-    ctx.createMediaStreamSource(stream).connect(analyser);
-    const buf = new Float32Array(analyser.fftSize);
-    let spoken = false,
-      silentSince: number | null = null,
-      longPauses = 0;
+    let ctx: AudioContext | null = null;
+    let meter: ReturnType<typeof setInterval> | null = null;
+    let longPauses = 0;
     const began = performance.now();
-    const meter = setInterval(() => {
-      analyser.getFloatTimeDomainData(buf);
-      const rms = Math.sqrt(buf.reduce((s, v) => s + v * v, 0) / buf.length);
-      const now = performance.now();
-      if (rms > 0.02) {
-        if (spoken && silentSince !== null && now - silentSince >= 3000)
-          longPauses++;
-        spoken = true;
-        silentSince = null;
-      } else if (silentSince === null) silentSince = now;
-      const secs = (now - began) / 1000;
-      setElapsed(Math.floor(secs));
-      if (secs >= MAX_SECONDS) stop();
-    }, 100);
+    try {
+      const Ctx =
+        window.AudioContext || (window as any).webkitAudioContext;
+      if (Ctx) {
+        ctx = new Ctx();
+        if (ctx.state === "suspended") ctx.resume().catch(() => {});
+        const analyser = ctx.createAnalyser();
+        analyser.fftSize = 1024;
+        ctx.createMediaStreamSource(stream).connect(analyser);
+        const buf = new Float32Array(analyser.fftSize);
+        let spoken = false,
+          silentSince: number | null = null;
+        meter = setInterval(() => {
+          analyser.getFloatTimeDomainData(buf);
+          const rms = Math.sqrt(
+            buf.reduce((s, v) => s + v * v, 0) / buf.length,
+          );
+          const now = performance.now();
+          if (rms > 0.02) {
+            if (spoken && silentSince !== null && now - silentSince >= 3000)
+              longPauses++;
+            spoken = true;
+            silentSince = null;
+          } else if (silentSince === null) silentSince = now;
+          const secs = (now - began) / 1000;
+          setElapsed(Math.floor(secs));
+          if (secs >= MAX_SECONDS) stop();
+        }, 100);
+      }
+    } catch {
+      ctx?.close().catch(() => {});
+      ctx = null;
+    }
+    if (!meter) {
+      meter = setInterval(() => {
+        const secs = (performance.now() - began) / 1000;
+        setElapsed(Math.floor(secs));
+        if (secs >= MAX_SECONDS) stop();
+      }, 200);
+    }
 
     // Live transcript where the browser offers speech recognition.
     const Recognition =
       (window as any).SpeechRecognition ||
       (window as any).webkitSpeechRecognition;
     let finalText = "";
+    let interimText = "";
     let recognition: any = null;
     let active = true;
+    let unmounted = false;
+    let flushTimer: ReturnType<typeof setTimeout> | null = null;
     if (Recognition) {
       recognition = new Recognition();
       recognition.lang = RECOGNITION_LANG[lang];
@@ -219,13 +251,17 @@ export function VoiceRecorder({
             finalText += (lang === "zh" ? "" : " ") + text.trim();
           else interim += text;
         }
-        setLive((finalText + " " + interim).trim());
+        interimText = interim.trim();
+        setLive((finalText + " " + interimText).trim());
       };
       let failed = false;
       recognition.onerror = (e: any) => {
         // "no-speech" and "aborted" are routine; anything else (blocked, offline,
         // unsupported language) means no transcript this time. Recording continues.
-        if (e.error !== "no-speech" && e.error !== "aborted") failed = true;
+        if (e.error !== "no-speech" && e.error !== "aborted") {
+          failed = true;
+          console.warn("Speech recognition error:", e.error);
+        }
       };
       recognition.onend = () => {
         if (active && !failed) {
@@ -242,30 +278,56 @@ export function VoiceRecorder({
     }
 
     const cleanup = () => {
+      unmounted = true;
       active = false;
-      clearInterval(meter);
+      if (flushTimer) {
+        clearTimeout(flushTimer);
+        flushTimer = null;
+      }
+      if (meter) {
+        clearInterval(meter);
+        meter = null;
+      }
       try {
         recognition?.stop();
       } catch {}
       stream.getTracks().forEach((track) => track.stop());
-      ctx.close().catch(() => {});
+      ctx?.close().catch(() => {});
     };
     function stop() {
       if (session.current?.stopped) return;
       session.current.stopped = true;
+      active = false;
+      if (meter) {
+        clearInterval(meter);
+        meter = null;
+      }
+      // Ask recognition to stop now so buffered speech can flush into a final result.
+      try {
+        recognition?.stop();
+      } catch {}
       const durationSec = Math.round((performance.now() - began) / 100) / 10;
       recorder.onstop = () => {
         // Give recognition a moment to deliver its last result.
-        setTimeout(() => {
+        flushTimer = setTimeout(() => {
+          flushTimer = null;
+          if (unmounted) return;
           cleanup();
-          const transcript = finalText.trim();
+          const transcript = (finalText + " " + interimText).trim();
+          const blob = new Blob(chunks, {
+            type: recorder.mimeType || mime || "audio/webm",
+          });
+          if (!chunks.length || blob.size === 0) {
+            setState("error");
+            setLive("");
+            setError(t.emptyRecording);
+            return;
+          }
           const units = countUnits(transcript, lang);
           setState("idle");
           setLive("");
           onDone({
-            blob: new Blob(chunks, {
-              type: recorder.mimeType || mime || "audio/webm",
-            }),
+            blob,
             transcript,
             metrics: {
               durationSec,

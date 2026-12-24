@@ -237,20 +237,55 @@ export function CommunicationCard({ score: s }: { score: CommunicationScore }) {
 }
 function Recording({ candidate }: { candidate: any }) {
   const [src, setSrc] = useState<string | null>(null);
+  const [failed, setFailed] = useState(false);
+  const audioId = candidate.communication?.audio?.id;
   useEffect(() => {
+    let cancelled = false;
     let url: string | null = null;
+    setSrc(null);
+    setFailed(false);
     audioUrl(candidate).then((u) => {
+      if (cancelled) {
+        if (u?.startsWith("blob:")) URL.revokeObjectURL(u);
+        return;
+      }
       url = u;
       setSrc(u);
     });
     return () => {
+      cancelled = true;
       if (url?.startsWith("blob:")) URL.revokeObjectURL(url);
     };
-  }, [candidate.id, candidate.communication?.audio?.id]);
+  }, [candidate.id, audioId]);
   if (!candidate.communication?.audio)
     return <p className="muted">No recording was submitted.</p>;
+  if (failed)
+    return (
+      <p className="muted">
+        The recording could not be played. Try reloading or check that the audio
+        file is still stored.
+      </p>
+    );
   return src ? (
-    <audio controls src={src} className="evidence-audio" />
+    <audio
+      controls
+      preload="metadata"
+      src={src}
+      className="evidence-audio"
+      onError={() => setFailed(true)}
+      onLoadedMetadata={(e) => {
+        const el = e.currentTarget;
+        if (el.duration === Infinity && !el.dataset.probed) {
+          el.dataset.probed = "1";
+          const onTime = () => {
+            el.removeEventListener("timeupdate", onTime);
+            el.currentTime = 0;
+          };
+          el.addEventListener("timeupdate", onTime);
+          el.currentTime = 1e101;
+        }
+      }}
+    />
   ) : (
     <p className="muted">
       The recording is stored in the browser where the assessment was taken.

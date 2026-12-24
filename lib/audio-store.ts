@@ -20,15 +20,46 @@ async function local<T>(
 ): Promise<T> {
   const db = await open();
   return new Promise((resolve, reject) => {
-    const request = run(db.transaction(STORE, mode).objectStore(STORE));
-    request.onsuccess = () => resolve(request.result);
-    request.onerror = () => reject(request.error);
+    const tx = db.transaction(STORE, mode);
+    const request = run(tx.objectStore(STORE));
+    let settled = false;
+    const close = () => {
+      try {
+        db.close();
+      } catch {}
+    };
+    const fail = (err: unknown) => {
+      if (settled) return;
+      settled = true;
+      close();
+      reject(err);
+    };
+    request.onerror = () => fail(request.error);
+    tx.onerror = () => fail(tx.error ?? request.error);
+    tx.onabort = () => fail(tx.error ?? new Error("Audio storage aborted."));
+    if (mode === "readwrite") {
+      tx.oncomplete = () => {
+        if (settled) return;
+        settled = true;
+        close();
+        resolve(request.result);
+      };
+    } else {
+      request.onsuccess = () => {
+        if (settled) return;
+        settled = true;
+        resolve(request.result);
+      };
+      tx.oncomplete = close;
+    }
   });
 }
 export const audioType = (blob: Blob) =>
-  (blob.type || "audio/webm").split(";")[0];
+  (blob.type || "audio/webm").split(";")[0].trim().toLowerCase();
 
 export async function saveAudio(token: string, blob: Blob) {
+  if (!blob || blob.size === 0)
+    throw Error("No audio was captured. Please try recording again.");
   const type = audioType(blob);
   if (STATIC_DEMO) {
     const id = crypto.randomUUID();

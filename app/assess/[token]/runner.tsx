@@ -264,7 +264,13 @@ export default function Assessment({ token }: { token: string }) {
       setBusy(false);
     }
   }
-  async function save(action: "save" | "submit" = "save", next?: number, current = comm, out = timedOut) {
+  async function save(
+    action: "save" | "submit" = "save",
+    next?: number,
+    current = comm,
+    out = timedOut,
+    currentConversation = conversation,
+  ) {
     if (locked.current) return;
     locked.current = true;
     setBusy(true);
@@ -276,7 +282,7 @@ export default function Assessment({ token }: { token: string }) {
         const r = await request(action, {
           answers,
           written,
-          conversation,
+          conversation: currentConversation,
           timedOut: out,
           communication: data?.listening || data?.speaking ? current : null,
           revision,
@@ -300,24 +306,31 @@ export default function Assessment({ token }: { token: string }) {
   saveRef.current = save;
 
   async function recorded(r: { blob: Blob; transcript: string; metrics: Communication["metrics"] }) {
-    if (clip) URL.revokeObjectURL(clip);
-    setClip(URL.createObjectURL(r.blob));
-    setConversation(r.transcript);
-    setSaved(false);
+    if (!r.blob || r.blob.size === 0) {
+      setError(c.emptyRecording);
+      return;
+    }
     let audio = comm.audio;
     if (!demo) {
       setBusy(true);
+      setError("");
       try {
         audio = await saveAudio(token, r.blob);
       } catch (e: any) {
         setError(e.message);
+        setBusy(false);
+        return;
       } finally {
         setBusy(false);
       }
     }
+    if (clip) URL.revokeObjectURL(clip);
+    setClip(URL.createObjectURL(r.blob));
+    setConversation(r.transcript);
+    setSaved(false);
     const nextComm = { ...comm, mode: "voice" as const, metrics: r.metrics, audio };
     setComm(nextComm);
-    if (!demo) save("save", undefined, nextComm);
+    if (!demo) save("save", undefined, nextComm, timedOut, r.transcript);
   }
   function switchMode(mode: "voice" | "typed") {
     setComm({ ...comm, mode, metrics: mode === "typed" ? undefined : comm.metrics });
@@ -332,7 +345,9 @@ export default function Assessment({ token }: { token: string }) {
   const skippedCount = questions.filter((item) => !answered(item) && timedOut.includes(item.id)).length;
   const listenDone = !listening || listening.questions.every((lq: any) => comm.listening.answers[lq.id] !== undefined);
   const replyDone =
-    comm.mode === "voice" && voiceTask ? (comm.metrics?.durationSec ?? 0) >= 10 : conversation.trim().length >= 20;
+    comm.mode === "voice" && voiceTask
+      ? (comm.metrics?.durationSec ?? 0) >= 10 && (demo || !!comm.audio?.id)
+      : conversation.trim().length >= 20;
 
   /* --------------------------------------------- per-question timer (real test) */
   useEffect(() => {
@@ -1104,7 +1119,23 @@ function TestScreen(p: any) {
                 {clip && (
                   <>
                     <span className="form-label">{c.yourRecording}</span>
-                    <audio controls src={clip} />
+                    <audio
+                      controls
+                      preload="metadata"
+                      src={clip}
+                      onLoadedMetadata={(e) => {
+                        const el = e.currentTarget;
+                        if (el.duration === Infinity && !el.dataset.probed) {
+                          el.dataset.probed = "1";
+                          const onTime = () => {
+                            el.removeEventListener("timeupdate", onTime);
+                            el.currentTime = 0;
+                          };
+                          el.addEventListener("timeupdate", onTime);
+                          el.currentTime = 1e101;
+                        }
+                      }}
+                    />
                   </>
                 )}
                 <span className="form-label">{c.transcript}</span>
