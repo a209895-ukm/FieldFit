@@ -94,6 +94,18 @@ assert.equal(
   (
     await post(path + "/submit", {
       ...input,
+      conversation: "",
+      communication: { ...communication, audio: undefined },
+      revision: 1,
+    })
+  ).status,
+  400,
+  "voice submission requires stored audio",
+);
+assert.equal(
+  (
+    await post(path + "/submit", {
+      ...input,
       revision: 1,
       scores: [100, 100, 100, 100, 100, 100],
     })

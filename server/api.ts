@@ -156,11 +156,19 @@ async function audioUpload(req: Request, raw: string) {
     409,
     "Assessment is already submitted.",
   );
-  const type = (req.headers.get("content-type") ?? "").split(";")[0];
+  const type = (req.headers.get("content-type") ?? "")
+    .split(";")[0]
+    .trim()
+    .toLowerCase();
   requireThat(AUDIO_TYPES.includes(type), 415, "Unsupported audio format.");
   const bytes = new Uint8Array(await req.arrayBuffer());
   requireThat(
-    bytes.length > 0 && bytes.length <= MAX_AUDIO,
+    bytes.length > 0,
+    400,
+    "No audio was captured. Please try recording again.",
+  );
+  requireThat(
+    bytes.length <= MAX_AUDIO,
     413,
     "The recording is too large. Keep your reply under two minutes.",
   );
@@ -182,12 +190,59 @@ async function audioDownload(req: Request, id: string) {
   const bytes = await loadAudio(r.id);
   if (!bytes)
     throw new HttpError(404, "No recording is stored for this candidate.");
-  const type = String(r.doc.communication?.audio?.type ?? "").split(";")[0];
+  const type = String(r.doc.communication?.audio?.type ?? "")
+    .split(";")[0]
+    .trim()
+    .toLowerCase();
+  const total = bytes.byteLength;
+  const baseHeaders: Record<string, string> = {
+    "Content-Type": AUDIO_TYPES.includes(type) ? type : "audio/webm",
+    "Accept-Ranges": "bytes",
+    "Cache-Control": "no-store",
+    "X-Content-Type-Options": "nosniff",
+  };
+  const range = req.headers.get("range");
+  if (range) {
+    const match = /^bytes=(\d*)-(\d*)$/.exec(range.trim());
+    if (!match || (match[1] === "" && match[2] === ""))
+      return new Response(null, {
+        status: 416,
+        headers: { ...baseHeaders, "Content-Range": `bytes */${total}` },
+      });
+    let start: number;
+    let end: number;
+    if (match[1] === "") {
+      const suffix = Number(match[2]);
+      if (!Number.isFinite(suffix) || suffix <= 0)
+        return new Response(null, {
+          status: 416,
+          headers: { ...baseHeaders, "Content-Range": `bytes */${total}` },
+        });
+      start = Math.max(0, total - suffix);
+      end = total - 1;
+    } else {
+      start = Number(match[1]);
+      end = match[2] === "" ? total - 1 : Math.min(Number(match[2]), total - 1);
+    }
+    if (!Number.isFinite(start) || !Number.isFinite(end) || start > end || start >= total)
+      return new Response(null, {
+        status: 416,
+        headers: { ...baseHeaders, "Content-Range": `bytes */${total}` },
+      });
+    const slice = bytes.subarray(start, end + 1);
+    return new Response(new Uint8Array(slice), {
+      status: 206,
+      headers: {
+        ...baseHeaders,
+        "Content-Range": `bytes ${start}-${end}/${total}`,
+        "Content-Length": String(slice.byteLength),
+      },
+    });
+  }
   return new Response(new Uint8Array(bytes), {
     headers: {
-      "Content-Type": AUDIO_TYPES.includes(type) ? type : "audio/webm",
-      "Cache-Control": "no-store",
-      "X-Content-Type-Options": "nosniff",
+      ...baseHeaders,
+      "Content-Length": String(total),
     },
   });
 }

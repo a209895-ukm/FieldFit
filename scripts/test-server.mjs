@@ -372,8 +372,19 @@ eq(
   (
     await call(entry.api + "/audio", {
       cookie: candidate,
-      raw: audio,
+      raw: new Uint8Array(0),
       type: "audio/webm",
+    })
+  ).status,
+  400,
+  "empty audio rejected with 400",
+);
+eq(
+  (
+    await call(entry.api + "/audio", {
+      cookie: candidate,
+      raw: audio,
+      type: "audio/webm; codecs=opus",
     })
   ).status,
   200,
@@ -453,7 +464,23 @@ const play = await fetch(base + "/api/candidates/" + entry.id + "/audio", {
   headers: { Cookie: hr },
 });
 eq(play.status, 200, "HR can play the recording");
+eq(play.headers.get("accept-ranges"), "bytes", "audio advertises byte ranges");
+eq(play.headers.get("content-length"), "4096", "audio sends content-length");
 eq((await play.arrayBuffer()).byteLength, 4096, "recording intact");
+const partial = await fetch(base + "/api/candidates/" + entry.id + "/audio", {
+  headers: { Cookie: hr, Range: "bytes=0-99" },
+});
+eq(partial.status, 206, "audio supports range requests");
+eq(
+  partial.headers.get("content-range"),
+  "bytes 0-99/4096",
+  "audio sends content-range",
+);
+eq((await partial.arrayBuffer()).byteLength, 100, "partial slice intact");
+const badRange = await fetch(base + "/api/candidates/" + entry.id + "/audio", {
+  headers: { Cookie: hr, Range: "bytes=5000-" },
+});
+eq(badRange.status, 416, "unsatisfiable range rejected");
 eq(
   (await call("/api/candidates/" + senior.id + "/audio", { cookie: manager }))
     .status,

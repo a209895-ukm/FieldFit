@@ -83,6 +83,8 @@ export const copy = {
       "Microphone access was blocked. Allow the microphone in your browser settings, or type your reply instead.",
     noRecorder:
       "This browser cannot record audio. Please type your reply instead.",
+    emptyRecording:
+      "No audio was captured. Check your microphone and try recording again, or type your reply instead.",
     uploading: "Saving your recording…",
     listenReview: "Listening",
     replyReview: "Customer reply",
@@ -167,6 +169,8 @@ export const copy = {
       "Akses mikrofon disekat. Benarkan mikrofon dalam tetapan pelayar, atau taip respons anda.",
     noRecorder:
       "Pelayar ini tidak dapat merakam audio. Sila taip respons anda.",
+    emptyRecording:
+      "Tiada audio dirakam. Semak mikrofon anda dan cuba rakam semula, atau taip respons anda.",
     uploading: "Menyimpan rakaman…",
     listenReview: "Mendengar",
     replyReview: "Respons pelanggan",
@@ -246,6 +250,7 @@ export const copy = {
     micDenied:
       "麦克风权限被阻止。请在浏览器设置中允许使用麦克风，或改为文字回复。",
     noRecorder: "此浏览器无法录音，请改为文字回复。",
+    emptyRecording: "没有录到声音。请检查麦克风并重新录音，或改为文字回复。",
     uploading: "正在保存录音……",
     listenReview: "听力",
     replyReview: "顾客回复",

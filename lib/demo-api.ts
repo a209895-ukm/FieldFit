@@ -392,7 +392,8 @@ export function createDemoTransport(
               (input.conversation.trim().length < 20 &&
                 !(
                   comm?.mode === "voice" &&
-                  (comm.metrics?.durationSec ?? 0) >= 10
+                  (comm.metrics?.durationSec ?? 0) >= 10 &&
+                  !!comm.audio?.id
                 )))
           )
             return fail(
