@@ -1,6 +1,6 @@
 import { apiFetch } from "@/lib/client-api";
 import { STATIC_DEMO } from "@/lib/navigation";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Tabs, TabsList, TabsTrigger, TabsContent } from "@/components/ui/tabs";
 import {
@@ -39,6 +39,7 @@ import {
   TRAINING,
   RUBRIC,
   LANGS,
+  ROLEPLAY,
 } from "@/lib/assessment";
 import {
   communicationScore,
@@ -188,7 +189,13 @@ function Part({
   );
 }
 /** Customer communication, kept separate from the six-capability profile. */
-export function CommunicationCard({ score: s }: { score: CommunicationScore }) {
+export function CommunicationCard({
+  score: s,
+  onReview,
+}: {
+  score: CommunicationScore;
+  onReview?: () => void;
+}) {
   return (
     <section className="comm-card">
       <header>
@@ -232,18 +239,33 @@ export function CommunicationCard({ score: s }: { score: CommunicationScore }) {
           <p className="muted">Not scored for typed replies</p>
         </div>
       )}
+      {onReview && (
+        <div className="comm-card-foot">
+          <button type="button" className="link-button" onClick={onReview}>
+            {s.pending
+              ? s.mode === "voice"
+                ? "Listen & review spoken reply →"
+                : "Review reply →"
+              : "Open reply review →"}
+          </button>
+        </div>
+      )}
     </section>
   );
 }
+const SPEEDS = [1, 1.25, 1.5] as const;
 function Recording({ candidate }: { candidate: any }) {
   const [src, setSrc] = useState<string | null>(null);
   const [failed, setFailed] = useState(false);
+  const [speed, setSpeed] = useState<number>(1);
+  const audioRef = useRef<HTMLAudioElement | null>(null);
   const audioId = candidate.communication?.audio?.id;
   useEffect(() => {
     let cancelled = false;
     let url: string | null = null;
     setSrc(null);
     setFailed(false);
+    setSpeed(1);
     audioUrl(candidate).then((u) => {
       if (cancelled) {
         if (u?.startsWith("blob:")) URL.revokeObjectURL(u);
@@ -257,6 +279,9 @@ function Recording({ candidate }: { candidate: any }) {
       if (url?.startsWith("blob:")) URL.revokeObjectURL(url);
     };
   }, [candidate.id, audioId]);
+  useEffect(() => {
+    if (audioRef.current) audioRef.current.playbackRate = speed;
+  }, [speed, src]);
   if (!candidate.communication?.audio)
     return <p className="muted">No recording was submitted.</p>;
   if (failed)
@@ -267,31 +292,55 @@ function Recording({ candidate }: { candidate: any }) {
       </p>
     );
   return src ? (
-    <audio
-      controls
-      preload="metadata"
-      src={src}
-      className="evidence-audio"
-      onError={() => setFailed(true)}
-      onLoadedMetadata={(e) => {
-        const el = e.currentTarget;
-        if (el.duration === Infinity && !el.dataset.probed) {
-          el.dataset.probed = "1";
-          const onTime = () => {
-            el.removeEventListener("timeupdate", onTime);
-            el.currentTime = 0;
-          };
-          el.addEventListener("timeupdate", onTime);
-          el.currentTime = 1e101;
-        }
-      }}
-    />
+    <div className="sticky-player-row">
+      <audio
+        ref={audioRef}
+        controls
+        preload="metadata"
+        src={src}
+        className="evidence-audio"
+        onError={() => setFailed(true)}
+        onLoadedMetadata={(e) => {
+          const el = e.currentTarget;
+          el.playbackRate = speed;
+          if (el.duration === Infinity && !el.dataset.probed) {
+            el.dataset.probed = "1";
+            const onTime = () => {
+              el.removeEventListener("timeupdate", onTime);
+              el.currentTime = 0;
+            };
+            el.addEventListener("timeupdate", onTime);
+            el.currentTime = 1e101;
+          }
+        }}
+      />
+      <div className="speed-toggle" role="group" aria-label="Playback speed">
+        {SPEEDS.map((s) => (
+          <button
+            key={s}
+            type="button"
+            className={speed === s ? "on" : ""}
+            aria-pressed={speed === s}
+            onClick={() => setSpeed(s)}
+          >
+            {s}×
+          </button>
+        ))}
+      </div>
+    </div>
   ) : (
     <p className="muted">
       The recording is stored in the browser where the assessment was taken.
     </p>
   );
 }
+const RUBRIC_OPTIONS: [string, string][] = [
+  ["0", "0 · Absent"],
+  ["1", "1 · Weak"],
+  ["2", "2 · Partial"],
+  ["3", "3 · Effective"],
+  ["4", "4 · Clear"],
+];
 export function Detail({ candidate: c, benchmark, onUpdate, onLink }: any) {
   const [tab, setTab] = useState("profile"),
     [decision, setDecision] = useState(c.decision?.decision ?? "Interview"),
@@ -316,8 +365,10 @@ export function Detail({ candidate: c, benchmark, onUpdate, onLink }: any) {
     [outcomeNotes, setOutcomeNotes] = useState(""),
     [busy, setBusy] = useState(false),
     [error, setError] = useState(""),
-    [marks, setMarks] = useState<Record<string, number>>(c.openMarks ?? {});
-  const ai = suggestRatings(c.conversation ?? "");
+    [marks, setMarks] = useState<Record<string, number>>(c.openMarks ?? {}),
+    [showAi, setShowAi] = useState(false);
+  const hasTranscript = Boolean((c.conversation ?? "").trim());
+  const ai = hasTranscript ? suggestRatings(c.conversation) : null;
   const manualScore = Math.round(
     (ratings.reduce((a: number, b: number) => a + b, 0) / 16) * 100,
   );
@@ -330,6 +381,12 @@ export function Detail({ candidate: c, benchmark, onUpdate, onLink }: any) {
   const comm = communicationScore(c);
   const voice = comm?.mode === "voice";
   const metrics = c.communication?.metrics;
+  const langKey = (c.language as keyof typeof LANGS) ?? "en";
+  const speakingPrompt =
+    c.assessment?.speaking?.customer?.[langKey] ??
+    c.assessment?.speaking?.customer?.en ??
+    ROLEPLAY[langKey] ??
+    ROLEPLAY.en;
   async function save(action: string, data: any) {
     setBusy(true);
     setError("");
@@ -409,7 +466,7 @@ export function Detail({ candidate: c, benchmark, onUpdate, onLink }: any) {
           <div className="notice">
             {openItems.filter((q: any) => c.openMarks?.[q.id] === undefined)
               .length}{" "}
-            open-ended answer(s) to mark in Evidence.
+            open-ended answer(s) to mark in Answers.
           </div>
         )}
       {sample && (
@@ -423,9 +480,15 @@ export function Detail({ candidate: c, benchmark, onUpdate, onLink }: any) {
         </div>
       )}
       <Tabs value={tab} onValueChange={setTab}>
-        <TabsList className="w-full">
+        <TabsList className="w-full detail-tabs">
           <TabsTrigger value="profile">Profile</TabsTrigger>
-          <TabsTrigger value="evidence">Evidence</TabsTrigger>
+          <TabsTrigger value="spoken">
+            {voice ? "Spoken reply" : "Reply"}
+            {comm?.pending && c.status === "Completed" && !sample && (
+              <span className="tab-dot" aria-label="Needs review" />
+            )}
+          </TabsTrigger>
+          <TabsTrigger value="evidence">Answers</TabsTrigger>
           <TabsTrigger value="decision">Decision</TabsTrigger>
         </TabsList>
         <TabsContent value="profile">
@@ -437,7 +500,14 @@ export function Detail({ candidate: c, benchmark, onUpdate, onLink }: any) {
           ) : (
             <>
               <RadarProfile candidates={[c]} benchmark={benchmark} />
-              {comm && <CommunicationCard score={comm} />}
+              {comm && (
+                <CommunicationCard
+                  score={comm}
+                  onReview={
+                    c.status === "Completed" ? () => setTab("spoken") : undefined
+                  }
+                />
+              )}
               {summary.map((p) => (
                 <div className="profile-cap" key={p.cap}>
                   <div>
@@ -581,71 +651,114 @@ export function Detail({ candidate: c, benchmark, onUpdate, onLink }: any) {
               })}
             </>
           )}
-          <h3 className="section-title">
-            {voice ? "Spoken customer reply" : "Customer conversation"}
-          </h3>
-          {voice && !sample && <Recording candidate={c} />}
-          {voice && metrics && (
-            <div className="metric-row">
-              <span>
-                <strong>{Math.round(metrics.durationSec)} s</strong> length
+        </TabsContent>
+        <TabsContent value="spoken">
+          <div className="spoken-sticky">
+            <div className="spoken-sticky-head">
+              <span className="eyebrow">
+                {voice ? "SPOKEN CUSTOMER REPLY" : "CUSTOMER CONVERSATION"}
               </span>
-              <span>
-                <strong>{metrics.pace ?? "—"}</strong>{" "}
-                {c.language === "zh" ? "characters" : "words"} / min
-              </span>
-              <span>
-                <strong>{metrics.longPauses}</strong> pauses over 3 s
-              </span>
-              <span>
-                <strong>{metrics.attempts}</strong> of 2 attempts
-              </span>
+              {c.review ? (
+                <span className="status completed">Reviewed</span>
+              ) : c.status === "Completed" ? (
+                <span className="status in-progress">To review</span>
+              ) : null}
             </div>
-          )}
-          <blockquote>
-            {c.conversation ||
-              (voice
-                ? "No transcript: the candidate's browser could not convert speech to text. Listen to the recording."
-                : "No conversation response submitted.")}
-          </blockquote>
-          <div className="ai-compare">
-            <div>
-              <span className="eyebrow">AI SUGGESTED</span>
-              <strong>{ai.score}/100</strong>
-              <small>
-                {RUBRIC.map((r, i) => `${ai.ratings[i]}`).join(" · ")} per
-                criterion
-              </small>
-            </div>
-            <div>
-              <span className="eyebrow">YOUR SCORE</span>
-              <strong>{manualScore}/100</strong>
-              <small>{ratings.join(" · ")} per criterion</small>
-            </div>
-            <div>
-              <span className="eyebrow">DIFFERENCE</span>
-              <strong>
-                {manualScore - ai.score > 0 ? "+" : ""}
-                {manualScore - ai.score}
-              </strong>
-              <small>Manual minus suggested</small>
-            </div>
-            <p className="muted small">
-              AI suggestion is a prototype; the manual score counts.
-            </p>
-            <button
-              type="button"
-              className="link-button"
-              onClick={() => setRatings(ai.ratings)}
-            >
-              Start from the suggested ratings
-            </button>
+            {voice && !sample && <Recording candidate={c} />}
+            {voice && metrics && (
+              <div className="metric-row">
+                <span>
+                  <strong>{Math.round(metrics.durationSec)} s</strong> length
+                </span>
+                <span>
+                  <strong>{metrics.pace ?? "—"}</strong>{" "}
+                  {c.language === "zh" ? "characters" : "words"} / min
+                </span>
+                <span>
+                  <strong>{metrics.longPauses}</strong> pauses over 3 s
+                </span>
+                <span>
+                  <strong>{metrics.attempts}</strong> of 2 attempts
+                </span>
+              </div>
+            )}
           </div>
-          <p className="muted small">0 absent · 1 weak · 2 partial · 3 effective · 4 clear</p>
+          {speakingPrompt && (
+            <details className="reply-prompt">
+              <summary>Customer prompt</summary>
+              <p>{speakingPrompt}</p>
+            </details>
+          )}
+          <h4 className="reply-subhead">Transcript</h4>
+          <blockquote>
+            {hasTranscript
+              ? c.conversation
+              : voice
+                ? "No transcript available — listen to the recording above to score this reply."
+                : "No conversation response submitted."}
+          </blockquote>
+          {ai ? (
+            <div className="ai-compare">
+              <div className="ai-compare-head">
+                <span className="eyebrow">KEYWORD SUGGESTION (PROTOTYPE)</span>
+                <button
+                  type="button"
+                  className="link-button"
+                  onClick={() => setShowAi((v) => !v)}
+                >
+                  {showAi ? "Hide suggestion" : "Show suggestion after rating"}
+                </button>
+              </div>
+              {showAi ? (
+                <>
+                  <div>
+                    <span className="eyebrow">SUGGESTED</span>
+                    <strong>{ai.score}/100</strong>
+                    <small>
+                      {RUBRIC.map((_, i) => `${ai.ratings[i]}`).join(" · ")} per
+                      criterion
+                    </small>
+                  </div>
+                  <div>
+                    <span className="eyebrow">YOUR SCORE</span>
+                    <strong>{manualScore}/100</strong>
+                    <small>{ratings.join(" · ")} per criterion</small>
+                  </div>
+                  <div>
+                    <span className="eyebrow">DIFFERENCE</span>
+                    <strong>
+                      {manualScore - ai.score > 0 ? "+" : ""}
+                      {manualScore - ai.score}
+                    </strong>
+                    <small>Manual minus suggested</small>
+                  </div>
+                  <p className="muted small">
+                    Simple keyword match (not AI). Your manual score counts.
+                  </p>
+                  <button
+                    type="button"
+                    className="link-button"
+                    onClick={() => setRatings(ai.ratings)}
+                  >
+                    Start from the suggested ratings
+                  </button>
+                </>
+              ) : (
+                <p className="muted small">
+                  Hidden by default so you can score independently first.
+                </p>
+              )}
+            </div>
+          ) : (
+            <p className="muted small ai-unavailable">
+              Suggested score unavailable (no transcript yet). Rate directly
+              from the recording.
+            </p>
+          )}
           <form
             onSubmit={(e) => {
               e.preventDefault();
-              const aiRecord = { ...ai, manual: manualScore };
+              const aiRecord = ai ? { ...ai, manual: manualScore } : null;
               save(
                 "review",
                 voice
@@ -654,8 +767,11 @@ export function Detail({ candidate: c, benchmark, onUpdate, onLink }: any) {
               );
             }}
           >
+            <h4 className="reply-subhead">
+              Reply content <span className="muted">· {manualScore}/100</span>
+            </h4>
             {RUBRIC.map((r, i) => (
-              <label className="rubric-row" key={r}>
+              <label className="rubric-row labeled" key={r}>
                 <span>{r}</span>
                 <Picker
                   label={r}
@@ -663,7 +779,7 @@ export function Detail({ candidate: c, benchmark, onUpdate, onLink }: any) {
                   onChange={(v: string) =>
                     setRatings(ratings.map((n, j) => (i === j ? Number(v) : n)))
                   }
-                  items={["0", "1", "2", "3", "4"]}
+                  items={RUBRIC_OPTIONS}
                 />
               </label>
             ))}
@@ -671,11 +787,13 @@ export function Detail({ candidate: c, benchmark, onUpdate, onLink }: any) {
               <div className="delivery-review">
                 <h4>Delivery</h4>
                 <p className="muted small">
-                  Pace band {PACE_NOTE[c.language as keyof typeof LANGS] ?? PACE_NOTE.en}. Don’t mark accent or tone.
+                  Pace band{" "}
+                  {PACE_NOTE[c.language as keyof typeof LANGS] ?? PACE_NOTE.en}.
+                  Don’t mark accent or tone.
                 </p>
-                <label className="rubric-row">
+                <label className="rubric-row labeled">
                   <span>
-                    Clarity: could a customer follow it the first time? (0–4)
+                    Clarity: could a customer follow it the first time?
                   </span>
                   <Picker
                     label="Clarity"
@@ -683,7 +801,7 @@ export function Detail({ candidate: c, benchmark, onUpdate, onLink }: any) {
                     onChange={(v: string) =>
                       setDelivery({ ...delivery, clarity: Number(v) })
                     }
-                    items={["0", "1", "2", "3", "4"]}
+                    items={RUBRIC_OPTIONS}
                   />
                 </label>
                 <label className="rubric-row">

@@ -3615,6 +3615,114 @@ blockquote {
   border: 1px dashed #c9d6cf;
   border-radius: 10px;
 }
+.ai-compare-head {
+  grid-column: 1 / -1;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+.ai-compare-head .link-button {
+  margin-top: 0;
+}
+.ai-unavailable {
+  margin: 10px 0 4px;
+  padding: 10px 12px;
+  border: 1px dashed #d7e0da;
+  border-radius: 8px;
+  background: #f9fbf9;
+}
+.detail-tabs .tab-dot {
+  display: inline-block;
+  width: 6px;
+  height: 6px;
+  margin-left: 6px;
+  border-radius: 50%;
+  background: #c27b2b;
+  vertical-align: middle;
+}
+.comm-card-foot {
+  padding: 4px 0 8px;
+  border-top: 1px solid #edf1ea;
+  margin-top: 6px;
+}
+.comm-card-foot .link-button {
+  margin-top: 6px;
+}
+.spoken-sticky {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  background: #fff;
+  margin: -6px -25px 14px;
+  padding: 14px 25px 12px;
+  border-bottom: 1px solid #e6ece6;
+}
+.spoken-sticky-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin-bottom: 8px;
+}
+.sticky-player-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.sticky-player-row .evidence-audio {
+  flex: 1;
+  min-width: 0;
+  margin: 0;
+}
+.speed-toggle {
+  display: inline-flex;
+  border: 1px solid #dce5de;
+  border-radius: 8px;
+  overflow: hidden;
+  flex-shrink: 0;
+}
+.speed-toggle button {
+  padding: 5px 8px;
+  font-size: 11px;
+  font-weight: 600;
+  color: #4f6659;
+  background: #f6f9f6;
+  cursor: pointer;
+}
+.speed-toggle button + button {
+  border-left: 1px solid #dce5de;
+}
+.speed-toggle button.on {
+  background: #1d4b3c;
+  color: #fff;
+}
+.reply-prompt {
+  margin: 0 0 14px;
+  padding: 10px 12px;
+  border: 1px solid #e3eae0;
+  border-radius: 8px;
+  background: #fbfcfa;
+  font-size: 12px;
+}
+.reply-prompt summary {
+  cursor: pointer;
+  font-weight: 600;
+  color: #365243;
+}
+.reply-prompt p {
+  margin-top: 8px;
+  line-height: 1.55;
+  color: #475c51;
+}
+.reply-subhead {
+  font-size: 13px;
+  font-weight: 600;
+  margin: 14px 0 6px;
+}
+.rubric-row.labeled {
+  grid-template-columns: 1fr 140px;
+}
 .ai-compare > div {
   display: flex;
   flex-direction: column;
